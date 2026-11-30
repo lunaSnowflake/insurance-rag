@@ -115,6 +115,141 @@ def test_long_clause_split_restates_context():
     assert any("(...) List of conditions:" in p["text"] and "  (i" in p["text"] for p in parts[1:])
 
 
+def _list_in_definitions_pages():
+    items = "\n".join(f"{i}. Option number {i} of the plan" for i in range(1, 10))   # a 1..9 list inside a definition
+    return [
+        f"""{HEADER}
+1.
+Preamble
+Covers treatment in India.
+2. Definitions
+2.1. Standard Definitions
+2.1.1. Plan means one of the following options:
+{items}
+3. Basis of Cover
+3.1. Sum Insured
+The sum insured is chosen at inception.
+""",
+        f"""{HEADER}
+4. Exclusions
+4.1. Standard Exclusions
+4.1.1. Pre-existing Diseases (Code-Excl01):
+a. Excluded for 36 months.
+""",
+    ]
+
+
+def test_numbered_list_inside_a_clause_is_not_a_chain_of_sections():
+    clauses, rejected, _ = cs.split_clauses(_list_in_definitions_pages())
+    numbers = [c.number for c in clauses]
+    assert numbers == ["1", "2", "2.1", "2.1.1", "3", "3.1", "4", "4.1", "4.1.1"], numbers
+    plan = next(c for c in clauses if c.number == "2.1.1")
+    assert any("Option number 9" in ln for _, ln in plan.body)       # the list stays inside 2.1.1
+
+
+def test_numbered_items_render_as_items_and_huge_paragraphs_get_split():
+    clauses, _, _ = cs.split_clauses(_list_in_definitions_pages())
+    meta = {"doc_id": "demo", "insurer": "Demo", "plan": "P", "category": "policies"}
+    recs = cs.build_records(clauses, meta, 350)
+    plan = next(r for r in recs if r["clause_number"] == "2.1.1")
+    assert "(1) Option number 1 of the plan" in plan["text"]
+    big = cs.Clause("9", "Big", [("9", "Big")], 1, body=[(1, "Sentence number %d is here. " % i) for i in range(400)])
+    parts = cs.clause_chunks(big, 100)
+    assert len(parts) > 3 and max(cs.est_tokens(p["text"]) for p in parts) <= 130
+
+
+def test_list_ending_at_next_section_number_does_not_steal_the_heading():
+    items = "\n".join(f"{i}. Eye benefit {i}" for i in range(1, 6))        # a 5-item list right before real section 5
+    pages = [f"""{HEADER}
+1. Preamble
+Text.
+4. Coverage
+4.1. Eye care
+{items}
+5. Exclusions
+5.1. Standard Exclusions
+5.1.1. Pre-existing Diseases (Code-Excl01):
+a. Excluded for 36 months.
+"""]
+    clauses, _, _ = cs.split_clauses(pages, strict_start=False)
+    five = next(c for c in clauses if c.number == "5")
+    assert five.first_line == "Exclusions" and "5.1.1" in [c.number for c in clauses]
+
+
+def test_sections_without_subsections_and_digit_titles():
+    items = "\n".join(f"{i}. Option {i}" for i in range(1, 4))
+    pages = [f"""{HEADER}
+1. Preamble
+Text.
+2. Definitions
+2.1. Standard Definitions
+2.1.1. Hospital means a place.
+3. Sum Insured(s)
+{items}
+4. Benefits
+4.1. Room
+Text.
+5. Exclusions
+5.1. Standard Exclusions
+5.1.1. Pre-existing Diseases (Code-Excl01):
+a. Excluded 36 months.
+5.1.2. Specified waiting period (Code- Excl02)
+a. Excluded 24 months.
+f. List:
+i. Hernia
+ii. Piles
+5.1.3. 30-day waiting period (Code- Excl03):
+a. Excluded for 30 days.
+6. Closing Terms
+Text without subsections.
+"""]
+    clauses, _, _ = cs.split_clauses(pages)
+    nums = [c.number for c in clauses]
+    assert nums == ["1", "2", "2.1", "2.1.1", "3", "4", "4.1", "5", "5.1", "5.1.1", "5.1.2", "5.1.3", "6"], nums
+    assert next(c for c in clauses if c.number == "5.1.3").first_line.startswith("30-day")
+
+
+def test_lowercase_and_digit_titles_after_dotted_number():
+    pages = [f"""{HEADER}
+1. Preamble
+Text.
+4. Benefits
+4.1. Surprise Benefit
+Download the app.
+4.2.  Second Medical Opinion
+You can take a second opinion.
+4.3.  e-Consultation
+Unlimited e-consultations.
+Optional Benefit:
+4.4. Hospital Daily Cash
+We will pay a fixed amount for each day of hospitalization for up to
+4.5 months of cover is not a heading, it is a wrapped line.
+"""]
+    clauses, _, _ = cs.split_clauses(pages, strict_start=False)
+    nums = [c.number for c in clauses]
+    assert "4.3" in nums and "4.4" in nums and "4.5" not in nums, nums
+    c = next(c for c in clauses if c.number == "4.3")
+    assert c.first_line == "e-Consultation" and any("Optional Benefit" in ln for _, ln in c.body)
+
+
+def test_exclusion_code_on_wrapped_heading_line():
+    pages = [f"""{HEADER}
+1. Preamble
+Text.
+3. Exclusions
+3.1. Standard Exclusions
+3.1.1. Treatment for alcoholism, drug or substance abuse or any addictive condition and
+consequences thereof. (Code-Excl12)
+a. Not covered.
+3.1.2. Health hydros (Code-Excl13)
+Not covered.
+"""]
+    clauses, _, _ = cs.split_clauses(pages, strict_start=False)
+    recs = cs.build_records(clauses, {"doc_id": "d", "insurer": "I", "plan": "P"}, 350)
+    codes = {r["clause_number"]: r["excl_code"] for r in recs}
+    assert codes["3.1.1"] == "Excl12" and codes["3.1.2"] == "Excl13", codes
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

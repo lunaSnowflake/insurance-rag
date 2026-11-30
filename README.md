@@ -6,6 +6,18 @@
 ```python3 src/ingest/peek_pdf.py data/raw/policies/niva-bupa/ReAssure30_Policy_Wordings.pdf```
 ```python3 src/ingest/peek_pdf.py data/raw/policies/niva-bupa/ReAssure30_Policy_Wordings.pdf 30```
 
+### check chunks
+```
+python3 -c "
+import json
+rs = [json.loads(l) for l in open('data/processed/nb-reassure30-pw.chunks.jsonl')]
+for cid in ('nb-reassure30-pw:6.1.8#1', 'nb-reassure30-pw:6.1.8#2', 'nb-reassure30-pw:6.1.8#3'):
+    r = next(r for r in rs if r['chunk_id'] == cid)
+    print(r['section_path'], 'pages', r['page_start'], '-', r['page_end'])
+    print(r['embed_text']); print('-' * 60)
+"
+```
+
 **What I learned from them**
 Running header. Every page starts with Product Name: ReAssure 3.0: Product UIN: .... I’ll strip it, otherwise it pollutes every chunk and every embedding.
 Hierarchical numbering. Clauses look like 2.1.33. (trailing dot, inconsistent spacing after it). This gives us the section_path metadata directly, for example 2 Definitions > 2.1 Standard Definitions > 2.1.33 Pre-existing Disease.

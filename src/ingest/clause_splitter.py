@@ -37,10 +37,13 @@ HEAD_MULTI = re.compile(r"^(?P<num>\d+(?:\.\d+)+)\.?\s+(?P<title>\S.*)$")  # 2.1
 HEAD_TOP = re.compile(r"^(?P<num>\d+)\.\s+(?P<title>\S.*)$")                # "5. Exclusions" (dot required)
 TITLE_START = re.compile(r"^[A-Z(\"'“‘]")  # a real title starts like a title, not like "lakh of cover"
 MARKER_ALONE = re.compile(r"^(?:\d+(?:\.\d+)+\.?|\d+\.|[a-z]\.|[ivx]{2,5}\.)$")
-ITEM = re.compile(r"^(?P<m>[a-z]|[ivx]{2,5})\.\s+(?P<t>\S.*)$")
+ITEM = re.compile(r"^(?P<m>\d{1,2}|[a-z]|[ivx]{2,5})\.\s+(?P<t>\S.*)$")
 NOTE = re.compile(r"^(?:Note|Notes|Illustration|Explanation|Example)s?\s*[:.\-]", re.I)
 EXCL_CODE = re.compile(r"\bCode\s*[-–—:]?\s*(Excl\s?\d{1,2})\b", re.I)
 UIN_IN_TEXT = re.compile(r"UIN:\s*([A-Z]{5,8}\d{4,6}V\d{6})")
+# "4.12. e-Consultation", "5.1.3. 30-day waiting period": a multi-level number WITH a trailing dot is a heading
+# whatever the title starts with. The numbering-sequence check is what protects against false positives.
+DOTTED_HEAD = re.compile(r"^\d+(?:\.\d+)+\.\s+\S")
 DEFAULT_BOILERPLATE = [re.compile(r"^Product Name:.*UIN:")]
 ROMANS = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
           "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx"]
@@ -62,7 +65,6 @@ def short_title(first_line: str) -> str:
 
 
 def _norm(s: str) -> str:
-    """Replaces every sequence of one or more digits with a single # symbol"""
     return re.sub(r"\d+", "#", s.strip())
 
 
@@ -121,9 +123,9 @@ class Clause:
     has_children: bool = False
 
 
-def split_clauses(pages: list[str], strict_start: bool = True, extra_boilerplate=()):
+def split_clauses(pages: list[str], strict_start: bool = True, extra_boilerplate=(),
+                  check_top_level: bool = True):
     raw = [[re.sub(r"\s+", " ", ln).strip() for ln in p.splitlines() if ln.strip()] for p in pages]
-    # find boilerplate (headers/footers) and remove it
     auto = find_boilerplate(raw)
     patterns = list(DEFAULT_BOILERPLATE) + list(extra_boilerplate)
     clean = []
@@ -131,18 +133,64 @@ def split_clauses(pages: list[str], strict_start: bool = True, extra_boilerplate
         keep = [ln for ln in lines if _norm(ln) not in auto and not any(r.search(ln) for r in patterns)]
         clean.append(join_markers(keep))
 
-    # UDC > #3
+    # Every heading-like line in the document, used to look ahead.
+    cands = []
+    for pno, lines in enumerate(clean, start=1):
+        for idx, ln in enumerate(lines):
+            hm = HEAD_MULTI.match(ln) or HEAD_TOP.match(ln)
+            if hm:
+                cands.append(((pno, idx), [int(x) for x in hm["num"].split(".")]))
+
+    pos = {k: i for i, (k, _) in enumerate(cands)}
+
+    def top_level_supported(key, n: int) -> bool:
+        """Is the bare 'N.' at `key` a real section rather than an item of a numbered list?
+
+        1. Real sections have a first child: 'N.1' appears before any other top-level 'N.' or larger.
+           (If a list ends exactly at N, the later, real heading wins.)
+        2. Some sections have no subsections. They count as real only if the previous heading-like line is
+           not 'N-1.' (that would make this a list continuation) and the next top-level number, after
+           skipping restarted lists (1. 2. 3. ...), is N+1 or the document ends.
+        """
+        i = pos[key]
+        prev = cands[i - 1][1] if i > 0 else None
+        j, run = i + 1, 0                     # run = last number of a list restarted at 1 (0: no list)
+        while j < len(cands):
+            seq = cands[j][1]
+            if seq == [n, 1]:
+                return True
+            if len(seq) == 1:
+                if seq[0] == 1:
+                    run = 1
+                    j += 1
+                    continue
+                if run and seq[0] == run + 1 and not (j + 1 < len(cands) and cands[j + 1][1] == [seq[0], 1]):
+                    run += 1
+                    j += 1
+                    continue
+                run = 0
+                if seq[0] >= n:
+                    break
+            j += 1
+        if n > 1 and prev is not None and prev == [n - 1]:
+            return False
+        nxt = cands[j][1] if j < len(cands) else None
+        return nxt is None or nxt == [n + 1]
+
     clauses: list[Clause] = []
     cur: Clause | None = None
     last: list[int] = []
     stack: list[tuple[int, str, str]] = []     # (depth, number, short title)
     rejected, gaps = [], []
     for pno, lines in enumerate(clean, start=1):
-        for ln in lines:
+        for idx, ln in enumerate(lines):
             m = HEAD_MULTI.match(ln) or HEAD_TOP.match(ln)
-            if m and TITLE_START.match(m["title"]):
+            if m and (TITLE_START.match(m["title"]) or DOTTED_HEAD.match(ln)):
                 seq = [int(x) for x in m["num"].split(".")]
                 verdict = check_seq(seq, last, strict_start)
+                if (verdict and len(seq) == 1 and seq != [1] and check_top_level
+                        and not top_level_supported((pno, idx), seq[0])):
+                    verdict = None
                 if verdict:
                     if verdict == "gap":
                         gaps.append((pno, m["num"], ln[:70]))
@@ -155,6 +203,8 @@ def split_clauses(pages: list[str], strict_start: bool = True, extra_boilerplate
                     last = seq
                     continue
                 rejected.append((pno, ln[:90]))
+            elif m and "." in m["num"]:
+                rejected.append((pno, "[odd title] " + ln[:80]))
             if cur is not None:
                 cur.body.append((pno, ln))
     return clauses, rejected, gaps
@@ -180,6 +230,9 @@ class ItemTracker:
         self.parent_text = ""
 
     def classify(self, m: str, text: str) -> int:
+        if m.isdigit():                         # 1. 2. 3. lists: always first-level items
+            self.last_letter, self.last_roman, self.parent_text = None, -1, text[:120]
+            return 1
         is_roman = m in ROMANS
         nxt_roman = ROMANS[self.last_roman + 1] if self.last_roman + 1 < len(ROMANS) else None
         nxt_letter = chr(ord(self.last_letter) + 1) if self.last_letter else "a"
@@ -217,12 +270,34 @@ def to_atoms(body: list[tuple[int, str]]) -> list[Atom]:
 def render(a: Atom) -> str:
     if a.level == 0:
         return a.text
-    return f"{'  ' if a.level == 2 else ''}({a.marker}) {a.text}"
+    pad = "  " if a.level == 2 else ""
+    return f"{pad}({a.marker}) {a.text}" if a.marker else f"{pad}... {a.text}"
+
+
+def explode(a: Atom, limit: int) -> list[Atom]:
+    """Split an atom that alone exceeds the limit: at sentence ends, then (last resort) by words."""
+    if est_tokens(a.text) <= limit:
+        return [a]
+    pieces: list[str] = []
+    buf = ""
+    for sent in re.split(r"(?<=[.;])\s+(?=[A-Z(\d])", a.text):
+        if buf and est_tokens(f"{buf} {sent}") > limit:
+            pieces.append(buf)
+            buf = sent
+        else:
+            buf = f"{buf} {sent}".strip()
+    pieces.append(buf)
+    final: list[str] = []
+    for piece in pieces:
+        words = piece.split()
+        step = max(1, int(limit / 1.35) - 1)
+        final += [" ".join(words[i:i + step]) for i in range(0, len(words), step)] if est_tokens(piece) > limit else [piece]
+    return [Atom(a.level, a.marker if i == 0 else "", t, a.p0, a.p1, a.parent) for i, t in enumerate(final)]
 
 
 def clause_chunks(c: Clause, max_tokens: int) -> list[dict]:
     head = f"{c.number} {c.first_line}"
-    atoms = to_atoms(c.body)
+    atoms = [piece for a in to_atoms(c.body) for piece in explode(a, max_tokens - est_tokens(head) - 5)]
     if c.has_children and not atoms:
         return []                               # pure container heading: its children carry the content
     parts: list[list[tuple[str, int, int]]] = [[]]   # each part: list of (line, page0, page1)
@@ -252,7 +327,13 @@ def build_records(clauses: list[Clause], meta: dict, max_tokens: int) -> list[di
     label = f"{meta.get('plan') or meta['doc_id']} ({meta['insurer']})" if meta.get("insurer") else meta["doc_id"]
     records = []
     for c in clauses:
-        code = EXCL_CODE.search(c.first_line)
+        # the code may sit on a wrapped second line of the heading, so also scan body lines up to the first list item
+        lead = [c.first_line]
+        for _, ln in c.body[:3]:
+            if ITEM.match(ln):
+                break
+            lead.append(ln)
+        code = EXCL_CODE.search(" ".join(lead))
         excl = re.sub(r"\s", "", code.group(1)).capitalize() if code else None
         path = [f"{n} {t}" for n, t in c.path]
         for ch in clause_chunks(c, max_tokens):
@@ -303,12 +384,15 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=None, help="default: data/processed/<doc_id>.chunks.jsonl")
     ap.add_argument("--partial", action="store_true", help="input is an excerpt: accept any first heading")
     ap.add_argument("--show", metavar="CLAUSE", help="print the chunk(s) of one clause, e.g. 5.1.2")
+    ap.add_argument("--no-top-level-check", action="store_true",
+                    help="accept bare 'N.' headings without requiring an 'N.1' child (documents without subsections)")
     ap.add_argument("--debug", action="store_true", help="list rejected heading-like lines and number gaps")
     args = ap.parse_args(argv)
 
     pages = load_pages(args.source)
     meta = load_meta(args.manifest, args.doc_id)
-    clauses, rejected, gaps = split_clauses(pages, strict_start=not args.partial)
+    clauses, rejected, gaps = split_clauses(pages, strict_start=not args.partial,
+                                            check_top_level=not args.no_top_level_check)
     records = build_records(clauses, meta, args.max_tokens)
 
     out = args.out or REPO_ROOT / "data" / "processed" / f"{args.doc_id}.chunks.jsonl"
@@ -334,6 +418,10 @@ def main(argv=None) -> int:
             print(f"  rejected  p{p}: {ln}")
         for p, num, ln in gaps:
             print(f"  gap       p{p}: {num} | {ln}")
+    outline = [c for c in clauses if c.number.count(".") <= 1]
+    print(f"Outline (sections and subsections, {len(outline)} of {len(clauses)} clauses):")
+    for c in outline[:80]:
+        print(f"  p{c.page:<3} {c.number:<6} {short_title(c.first_line)[:70]}")
     big = sorted(records, key=lambda r: -r["est_tokens"])[:3]
     print("Largest chunks:", ", ".join(f"{r['chunk_id'].split(':', 1)[1]} ({r['est_tokens']})" for r in big))
 
