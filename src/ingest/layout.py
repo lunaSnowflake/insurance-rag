@@ -22,6 +22,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+BOLD_FULL = "\ue000"      # private-use markers put in front of a line of page text to carry its typesetting
+BOLD_LEAD = "\ue001"
+IND_BASE = 0xE100          # chr(IND_BASE + n): the line is indented n steps (n = 1..9) from its column's left edge
+INDENT_STEP = 9.0          # points
+
+
 @dataclass
 class Line:
     x0: float
@@ -29,6 +35,43 @@ class Line:
     x1: float
     y1: float
     text: str
+    bold: int = 0            # 0 regular, 1 starts in bold (a bold term, then regular text), 2 mostly bold
+    ind: int = 0             # indentation in steps from the left edge of its column (0 = flush left)
+
+    def styled(self) -> str:
+        return ({2: BOLD_FULL, 1: BOLD_LEAD}.get(self.bold, "") + (chr(IND_BASE + min(self.ind, 9)) if self.ind > 0 else "")
+                + self.text)
+
+
+def page_edges(lines: list["Line"], width: float, height: float) -> dict:
+    """{0: left edge of the left half, 1: left edge of the right half} among this page's body lines."""
+    body = [l for l in lines if 0.05 * height <= l.y0 <= 0.90 * height]
+    edge = {}
+    for half in (0, 1):
+        xs = [l.x0 for l in body if (l.x0 >= width / 2) == bool(half)]
+        if xs:
+            edge[half] = min(xs)
+    return edge
+
+
+def doc_edges(per_page: list[dict]) -> dict:
+    """One left edge per column for the whole document: a page that happens to have no flush-left line in its
+    right column must not shift that column's margin."""
+    out = {}
+    for half in (0, 1):
+        xs = [e[half] for e in per_page if half in e]
+        if xs:
+            out[half] = min(xs)
+    return out
+
+
+def assign_indents(lines: list["Line"], width: float, height: float, edges: dict | None = None) -> None:
+    """Set Line.ind: how far each line starts to the right of its column's left edge (document-wide edges when
+    given, otherwise this page's own)."""
+    edges = edges or page_edges(lines, width, height)
+    for l in lines:
+        base = edges.get(1 if l.x0 >= width / 2 else 0, l.x0)
+        l.ind = max(0, int(round((l.x0 - base) / INDENT_STEP)))
 
 
 @dataclass
@@ -40,6 +83,16 @@ class PanelInfo:
     n_panel_lines: int
 
 
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+_BOLD_NAME = re.compile(r"bold|black|heavy", re.I)
+
+
+def _span_bold(sp) -> bool:
+    return bool(sp["flags"] & 16) or bool(_BOLD_NAME.search(sp["font"]))
+
+
 def lines_from_fitz(page) -> list[Line]:
     """Lines of one PyMuPDF page in stream (drawing) order."""
     out: list[Line] = []
@@ -47,10 +100,15 @@ def lines_from_fitz(page) -> list[Line]:
         if block.get("type") != 0:
             continue
         for ln in block["lines"]:
-            text = "".join(sp["text"] for sp in ln["spans"])
+            text = _CTRL.sub("", "".join(sp["text"] for sp in ln["spans"]))   # symbol-font bullets arrive as \x07 etc.
             if text.strip():
                 x0, y0, x1, y1 = ln["bbox"]
-                out.append(Line(x0, y0, x1, y1, text))
+                spans = [sp for sp in ln["spans"] if sp["text"].strip()]
+                n_all = sum(len(sp["text"].strip()) for sp in spans) or 1
+                n_bold = sum(len(sp["text"].strip()) for sp in spans if _span_bold(sp))
+                bold = 2 if n_bold >= 0.6 * n_all else (1 if n_bold and _span_bold(spans[0]) else 0)
+                out.append(Line(x0, y0, x1, y1, text, bold))
+    assign_indents(out, page.rect.width, page.rect.height)
     return out
 
 
@@ -155,7 +213,7 @@ def group_panels(panel_lines: list[Line]) -> list[str]:
 def split_page(lines: list[Line], width: float, height: float, **kw):
     """-> (main_text, [panel_text, ...], PanelInfo | None). Main text keeps the original stream order."""
     ids, info = find_panel(lines, width, height, **kw)
-    main = "\n".join(l.text for i, l in enumerate(lines) if i not in ids)
+    main = "\n".join(l.styled() for i, l in enumerate(lines) if i not in ids)
     panels = group_panels([lines[i] for i in sorted(ids)])
     return main, panels, info
 

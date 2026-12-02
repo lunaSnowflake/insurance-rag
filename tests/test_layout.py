@@ -97,6 +97,24 @@ def test_column_heading_is_merged_into_the_following_panel():
     assert info is not None and len(panels) == 1 and panels[0].startswith("What Does it Mean\nCancer is a disease")
 
 
+def test_indent_is_measured_from_each_columns_own_left_edge():
+    L = lambda x, y, txt="x": lo.Line(x, y, x + 100, y + 10, txt)  # noqa: E731
+    lines = [L(36, 100), L(54, 120), L(72, 140), L(304, 100), L(322, 120), L(340, 140), L(36, 800)]
+    lo.assign_indents(lines, 595, 842)
+    assert [l.ind for l in lines] == [0, 2, 4, 0, 2, 4, 0]
+    assert lines[1].styled().startswith(chr(lo.IND_BASE + 2)) and lines[0].styled() == "x"
+
+
+def test_document_wide_edges_keep_a_column_margin_stable_across_pages():
+    L = lambda x, y: lo.Line(x, y, x + 100, y + 10, "x")  # noqa: E731
+    p1 = [L(36, 100), L(304, 100), L(322, 120)]                  # right column has a flush-left line (x=304)
+    p2 = [L(36, 100), L(322, 120), L(340, 140)]                  # ... this page's right column starts at 322
+    edges = lo.doc_edges([lo.page_edges(p, 595, 842) for p in (p1, p2)])
+    assert edges == {0: 36, 1: 304}
+    lo.assign_indents(p2, 595, 842, edges)
+    assert [l.ind for l in p2] == [0, 2, 4]                       # same level as '1.' on page 1 (322 -> 2)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

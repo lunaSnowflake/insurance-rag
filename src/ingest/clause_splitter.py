@@ -30,6 +30,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import layout  # noqa: E402  (stdlib only at import time; PyMuPDF is imported lazily)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # ---------------------------------------------------------------- patterns
@@ -55,6 +58,29 @@ ROMANS = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
 OCR_L = re.compile(r"(?<![\w/.@:-])l(?=n|f\b)")
 
 
+class Ln(str):
+    """A line of text that remembers how it was typeset. bold: 0 regular, 1 starts in bold (a bold term, then
+    regular text), 2 mostly bold. mb: the list marker at the start of the line is bold."""
+    bold: int = 0
+    mb: bool = False
+    ind: int = 0            # indentation steps from the column's left edge
+
+    def __new__(cls, s: str, bold: int = 0, mb: bool = False, ind: int = 0):
+        o = super().__new__(cls, s)
+        o.bold, o.mb, o.ind = bold, mb, ind
+        return o
+
+
+def parse_line(s: str) -> Ln:
+    bold = {layout.BOLD_FULL: 2, layout.BOLD_LEAD: 1}.get(s[:1], 0)
+    if bold:
+        s = s[1:]
+    ind = 0
+    if s and layout.IND_BASE < ord(s[0]) <= layout.IND_BASE + 9:
+        ind, s = ord(s[0]) - layout.IND_BASE, s[1:]
+    return Ln(s.lstrip(), bold, bold >= 1, ind)
+
+
 def fix_ocr_l(text: str) -> str:
     return OCR_L.sub("I", text)
 
@@ -67,7 +93,7 @@ def short_title(first_line: str) -> str:
     """'Pre-existing Disease means any ...' -> 'Pre-existing Disease'."""
     m = re.search(r"\s(?:means|refers to|shall mean|is defined as|is an?|is the)\b", first_line[:90])
     t = first_line[: m.start()] if m else first_line
-    if not m and ": " in t:
+    if not m and ": " in t and not re.match(r"(?i)code\b", t):      # "Code- Excl01: Pre-Existing Diseases" stays whole
         t = t.split(": ", 1)[0]
     t = t.strip().rstrip(":").strip()
     return t if len(t) <= 100 else t[:97].rstrip() + "..."
@@ -78,15 +104,26 @@ def _norm(s: str) -> str:
 
 
 def find_boilerplate(pages: list[list[str]]) -> set[str]:
-    """First/last lines that repeat on >=40% of pages (page numbers normalised) are headers/footers."""
+    """Running headers/footers: lines (page numbers normalised) that repeat on >=40% of pages.
+
+    First and last lines of a page count whatever they are. A line in the MIDDLE of the page counts too
+    (a multi-line letterhead is printed at the top of every page), but only if it is not list/heading
+    syntax and has >= 4 characters, so short repeated markers ('a.', 'Nil') are never dropped."""
     if len(pages) < 4:
         return set()
-    cnt: Counter = Counter()
+    need = 0.4 * len(pages)
+    edge: Counter = Counter()
+    anywhere: Counter = Counter()
     for lines in pages:
-        if lines:
-            for ln in {_norm(lines[0]), _norm(lines[-1])}:
-                cnt[ln] += 1
-    return {ln for ln, c in cnt.items() if c >= 0.4 * len(pages)}
+        if not lines:
+            continue
+        for ln in {_norm(lines[0]), _norm(lines[-1])}:
+            edge[ln] += 1
+        for ln in {_norm(x) for x in lines}:
+            if len(ln) >= 4 and not (MARKER_ALONE.match(ln) or ITEM.match(ln) or HEAD_MULTI.match(ln)
+                                     or HEAD_TOP.match(ln)):
+                anywhere[ln] += 1
+    return {ln for ln, c in edge.items() if c >= need} | {ln for ln, c in anywhere.items() if c >= need}
 
 
 def join_markers(lines: list[str]) -> list[str]:
@@ -95,7 +132,8 @@ def join_markers(lines: list[str]) -> list[str]:
     while i < len(lines):
         ln = lines[i]
         if MARKER_ALONE.match(ln) and i + 1 < len(lines):
-            out.append(f"{ln} {lines[i + 1]}")
+            nxt = lines[i + 1]
+            out.append(Ln(f"{ln} {nxt}", getattr(nxt, "bold", 0), getattr(ln, "mb", False), getattr(ln, "ind", 0)))
             i += 2
         else:
             out.append(ln)
@@ -130,11 +168,21 @@ class Clause:
     page: int
     body: list[tuple[int, str]] = field(default_factory=list)
     has_children: bool = False
+    show_number: bool = True      # False for unnumbered units (defined terms): the text starts with the term itself
 
 
 def split_clauses(pages: list[str], strict_start: bool = True, extra_boilerplate=(),
-                  check_top_level: bool = True):
-    raw = [[re.sub(r"\s+", " ", ln).strip() for ln in p.splitlines() if ln.strip()] for p in pages]
+                  check_top_level: bool = True, mode: str = "auto"):
+    return split_clauses_ex(pages, strict_start, extra_boilerplate, check_top_level, mode)[:3]
+
+
+def split_clauses_ex(pages: list[str], strict_start: bool = True, extra_boilerplate=(),
+                     check_top_level: bool = True, mode: str = "auto"):
+    """-> (clauses, rejected, gaps, mode_used). mode: numbered | outline | auto.
+
+    auto: try numbered headings (2.1.33, 5.1.2); when that finds far fewer clauses than the document has pages
+    and the PDF carries bold typesetting, use the typeset outline (bold a. / i. / 1. headings, bold defined terms)."""
+    raw = [[parse_line(re.sub(r"\s+", " ", ln).strip()) for ln in p.splitlines() if ln.strip()] for p in pages]
     auto = find_boilerplate(raw)
     patterns = list(DEFAULT_BOILERPLATE) + list(extra_boilerplate)
     clean = []
@@ -142,6 +190,17 @@ def split_clauses(pages: list[str], strict_start: bool = True, extra_boilerplate
         keep = [ln for ln in lines if _norm(ln) not in auto and not any(r.search(ln) for r in patterns)]
         clean.append(join_markers(keep))
 
+    if mode == "outline":
+        return (*split_outline(clean), "outline")
+    result = _split_numbered(clean, strict_start, check_top_level)
+    if mode == "auto" and len(result[0]) < max(5, len(pages) // 3) and any(ln.bold for p in clean for ln in p):
+        outline = split_outline(clean)
+        if len(outline[0]) > len(result[0]):
+            return (*outline, "outline")
+    return (*result, "numbered")
+
+
+def _split_numbered(clean: list[list[str]], strict_start: bool, check_top_level: bool):
     # Every heading-like line in the document, used to look ahead.
     cands = []
     for pno, lines in enumerate(clean, start=1):
@@ -217,6 +276,150 @@ def split_clauses(pages: list[str], strict_start: bool = True, extra_boilerplate
             if cur is not None:
                 cur.body.append((pno, ln))
     return clauses, rejected, gaps
+
+
+# ---------------------------------------------------------------- outline mode (typeset headings)
+# For wordings whose sections are not numbered 1.2.3 but lettered / roman / numbered in turn:
+#   e. EXCLUSIONS UNDER THE POLICY  >  i. Standard Exclusion  >  1. Code- Excl01: Pre-Existing Diseases  >  a. b. c.
+# The same markers are also plain list items, so numbering alone cannot tell them apart. What does: a heading's
+# marker or title is set in bold, and a list item's is not. Levels come from nesting, not from a fixed ranking:
+# a new heading of the same kind as an open one (ii. after i., d. after c., 15. after 14.) replaces it, and a
+# heading of a new kind opens a level below the current one. Bold defined terms ("Medical Expenses means ...")
+# are units of their own under the current heading.
+OUT_MARK = re.compile(r"^(?P<m>\d{1,3}|[a-z]|[ivx]{2,5})\.\s+(?P<t>\S.*)$")
+TERM_VERB = re.compile(r"^[“\"'‘(]?[A-Z][^.:;]{0,90}?\s(?:means|shall mean|mean|refers to|shall include|shall|includes|"
+                       r"is defined as)\b")
+_TOL = {"letter": 2, "roman": 2, "num": 5}
+
+
+def _marker_kind(m: str, stack: list) -> str:
+    if m.isdigit():
+        return "num"
+    if len(m) > 1:
+        return "roman"
+    if m in "ivx":                          # 'i.' after the letter heading 'h.' is a letter, otherwise a roman numeral
+        prev = chr(ord(m) - 1)
+        return "letter" if any(e[0] == "letter" and e[1] == prev for e in stack) else "roman"
+    return "letter"
+
+
+def _ordinal(kind: str, m: str):
+    if kind == "num":
+        return int(m)
+    if kind == "letter":
+        return ord(m) - 96
+    return ROMANS.index(m) + 1 if m in ROMANS else None
+
+
+def _mk(entry) -> str:
+    """Marker shown in the section path: 'e.', 'iii.', '15.'; a promoted title has none."""
+    return "" if entry[0] == "title" else entry[1] + "."
+
+
+def _ttl(text: str) -> str:
+    t = text.strip()
+    return t if len(t) <= 100 else t[:97].rstrip() + "..."
+
+
+def _wrap_ok(first: str, nxt: str, is_term: bool) -> bool:
+    """Is `nxt` the continuation of a heading / term line that wrapped onto a second line?"""
+    if OUT_MARK.match(nxt):
+        return False
+    if first.count("(") > first.count(")"):
+        return True
+    if re.search(r"[.:;)]$", first):
+        return False
+    if not is_term and nxt[:1].islower():                    # "Code- Excl05: ... Rest Cure," / "rehabilitation and respite care"
+        return True
+    if is_term:
+        return nxt.bold >= 1 and not TERM_VERB.match(first)
+    return nxt.bold == 2
+
+
+def split_outline(clean: list[list[str]]):
+    clauses: list[Clause] = []
+    rejected: list[tuple[int, str]] = []
+    stack: list[list] = []                       # [kind, marker, ordinal, Clause]
+    slugs: Counter = Counter()
+    cur: Clause | None = None
+    cur_is_term, wrap_left, cur_ind = False, 0, 0
+    for pno, lines in enumerate(clean, start=1):
+        for ln in lines:
+            if wrap_left and cur is not None and _wrap_ok(cur.first_line, ln, cur_is_term):
+                cur.first_line = f"{cur.first_line} {ln}"
+                if not cur_is_term:
+                    cur.path[-1] = (cur.path[-1][0], _ttl(cur.first_line))
+                wrap_left -= 1
+                continue
+            wrap_left = 0
+            m = OUT_MARK.match(ln)
+            if m and (getattr(ln, "mb", False) or getattr(ln, "bold", 0) == 2):
+                kind = _marker_kind(m["m"], stack)
+                o = _ordinal(kind, m["m"])
+                ok, idx, promote = o is not None, None, False
+                if ok:
+                    same = [i for i, e in enumerate(stack) if e[0] == kind]
+                    # the next heading of this kind at the NEAREST open level where it follows in sequence
+                    # (ii. after the inner i., or after the outer i. once the inner list is over)
+                    ind = getattr(ln, "ind", 0)
+                    cands = [i for i in reversed(same) if stack[i][2] < o <= stack[i][2] + _TOL[kind]]
+                    # several open levels could take this heading by number alone: the one at the same indent wins;
+                    # when only one fits by number it is accepted whatever the indent
+                    near = [i for i in cands if abs(stack[i][4] - ind) <= 1]
+                    idx = (near or cands or [None])[0]
+                    if idx is not None:
+                        pass
+                    elif same:
+                        # a list of the same kind that restarts at 1: either it opens right under a heading (nested), or it
+                        # follows an unnumbered bold title ("OPTIONAL COVERS") that becomes the heading of the new list
+                        nested = cur is not None and not cur_is_term and not cur.body
+                        promote = (o == 1 and cur is not None and cur_is_term and not TERM_VERB.match(cur.first_line)
+                                   and len(cur.body) <= 12)
+                        ok = o == 1 and (nested or promote)
+                    else:
+                        ok = o <= 3 or not stack                                 # a list below the current heading starts at 1
+                if ok:
+                    if promote:                         # the title becomes a heading, nested under the current heading ...
+                        ti = max((i for i, e in enumerate(stack) if e[0] == "title"), default=None)
+                        if ti is not None and all(e[0] == kind for e in stack[ti + 1:]):
+                            del stack[ti:]              # ... unless it follows another title's list: then it is that title's sibling
+                        slug = cur.number.rsplit("/", 1)[-1]
+                        parent = stack[-1][3] if stack else None
+                        cur.number = f"{parent.number}.{slug}" if parent else slug
+                        cur.path = [(_mk(e), _ttl(e[3].first_line)) for e in stack] + [("", _ttl(cur.first_line))]
+                        cur.has_children = True
+                        if parent:
+                            parent.has_children = True
+                        stack.append(["title", slug, 0, cur, cur_ind])
+                    if idx is not None:
+                        del stack[idx:]
+                    if stack:
+                        stack[-1][3].has_children = True
+                    number = ".".join([e[1] for e in stack] + [m["m"]])
+                    path = [(_mk(e), _ttl(e[3].first_line)) for e in stack] + [(m["m"] + ".", _ttl(m["t"]))]
+                    cur = Clause(number, m["t"].strip(), path, pno)
+                    clauses.append(cur)
+                    stack.append([kind, m["m"], o, cur, getattr(ln, "ind", 0)])
+                    cur_is_term, wrap_left = False, 2
+                    continue
+                rejected.append((pno, "[outline] " + ln[:80]))
+            elif stack and not m and getattr(ln, "bold", 0) >= 1 and (
+                    TERM_VERB.match(ln) or (ln.bold == 2 and len(ln.split()) <= 10 and ln[:1].isupper()
+                                            and not re.search(r"[.:;,]$", ln))):
+                parent = stack[-1][3]
+                parent.has_children = True
+                slug = re.sub(r"[^a-z0-9]+", "-", short_title(ln).lower()).strip("-")[:40] or "term"
+                slugs[(parent.number, slug)] += 1
+                tag = slug if slugs[(parent.number, slug)] == 1 else f"{slug}-{slugs[(parent.number, slug)]}"
+                path = [(_mk(e), _ttl(e[3].first_line)) for e in stack]
+                cur = Clause(f"{parent.number}/{tag}", str(ln).strip(), path, pno, show_number=False)
+                cur_ind = getattr(ln, "ind", 0)
+                clauses.append(cur)
+                cur_is_term, wrap_left = True, 2
+                continue
+            if cur is not None:
+                cur.body.append((pno, ln))
+    return clauses, rejected, []
 
 
 # ---------------------------------------------------------------- sub-items and chunks
@@ -322,7 +525,7 @@ def explode(a: Atom, limit: int) -> list[Atom]:
 
 
 def clause_chunks(c: Clause, max_tokens: int) -> list[dict]:
-    head = f"{c.number} {c.first_line}"
+    head = f"{c.number} {c.first_line}" if c.show_number else c.first_line
     atoms = [piece for a in to_atoms(c.body) for piece in explode(a, max_tokens - est_tokens(head) - 5)]
     if c.has_children and not atoms:
         return []                               # pure container heading: its children carry the content
@@ -361,7 +564,7 @@ def build_records(clauses: list[Clause], meta: dict, max_tokens: int) -> list[di
             lead.append(ln)
         code = EXCL_CODE.search(" ".join(lead))
         excl = re.sub(r"\s", "", code.group(1)).capitalize() if code else None
-        path = [f"{n} {t}" for n, t in c.path]
+        path = [f"{n} {t}".strip() for n, t in c.path]
         for ch in clause_chunks(c, max_tokens):
             suffix = "" if ch["part"] == "1/1" else f"#{ch['part'].split('/')[0]}"
             records.append({
@@ -396,7 +599,7 @@ def process_page(n: int, lines: list, width: float, height: float, page_tables: 
     if sidebar:
         main, panels, _ = layout.split_page(outside, width, height)
     else:
-        main, panels = "\n".join(l.text for l in outside), []
+        main, panels = "\n".join(l.styled() for l in outside), []
     if not page_tables:
         state.update(header=None, title="")
     for t in page_tables:
@@ -405,7 +608,7 @@ def process_page(n: int, lines: list, width: float, height: float, page_tables: 
         t.continued = cont
         t.header, t.body = tb.unfold_repeated(hdr, body)
         title, t.anchor = tb.title_above(outside, t.bbox,
-                                         skip=lambda x: any(r.search(x) for r in DEFAULT_BOILERPLATE))
+                                         skip=lambda x: any(r.search(x) for r in DEFAULT_BOILERPLATE) or _norm(x) in state.get("boiler", ()))
         if cont and not title:
             title = state.get("title", "")      # a continuation page repeats nothing: reuse the table's title
         t.title = title
@@ -422,12 +625,17 @@ def load_document(src: Path, sidebar: str = "auto", tables_mode: str = "auto"):
     pages, panels, found_tables = [], [], []
     state: dict = {}
     with fitz.open(src) as doc:
+        first = [(layout.lines_from_fitz(pg), pg.rect.width, pg.rect.height) for pg in doc]
+        state["boiler"] = find_boilerplate([[re.sub(r"\s+", " ", l.text).strip() for l in ls] for ls, _, _ in first])
+        edges = layout.doc_edges([layout.page_edges(ls, w, h) for ls, w, h in first])
         for n, page in enumerate(doc, start=1):
             if sidebar == "off" and tables_mode == "off":
                 pages.append(page.get_text())
                 continue
             page_tables = tb.from_fitz(page, n) if tables_mode == "auto" else []
-            main, found, = process_page(n, layout.lines_from_fitz(page), page.rect.width, page.rect.height,
+            page_lines = layout.lines_from_fitz(page)
+            layout.assign_indents(page_lines, page.rect.width, page.rect.height, edges)
+            main, found, = process_page(n, page_lines, page.rect.width, page.rect.height,
                                         page_tables, sidebar == "auto", state)
             pages.append(main)
             panels += [{"page": n, "text": t} for t in found]
@@ -498,7 +706,7 @@ def build_panel_records(panels: list[dict], records: list[dict], meta: dict, max
         page = pn["page"]
         near = sorted({r["clause_number"] for r in records
                        if r.get("chunk_type", "clause") == "clause" and r["page_start"] <= page <= r["page_end"]},
-                      key=lambda c: [int(x) for x in c.split(".")])[:8]
+                      key=lambda c: [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.split(r"[./]", c)])[:8]
         pieces = [a.text for a in explode(Atom(0, "", pn["text"], page, page), max_tokens - 12)]
         for j, text in enumerate(pieces, start=1):
             suffix = "" if len(pieces) == 1 else f"#{j}"
@@ -529,6 +737,53 @@ def load_meta(manifest: Path, doc_id: str) -> dict:
     return meta
 
 
+def quality_report(records, clauses, pages, tbls, panels, rejected, gaps, mode, max_tokens, n_fixed=0) -> str:
+    """One compact block with the numbers that show whether a parse can be trusted."""
+    by_type = Counter(r.get("chunk_type", "clause") for r in records)
+    sizes = sorted(r["est_tokens"] for r in records) or [0]
+    q = lambda f: sizes[min(len(sizes) - 1, int(f * len(sizes)))]  # noqa: E731
+    ids = Counter(r["chunk_id"] for r in records)
+    dups = sorted(i for i, c in ids.items() if c > 1)
+    covered = set()
+    for r in records:
+        covered.update(range(r["page_start"], r["page_end"] + 1))
+    blank = {i for i, t in enumerate(pages, 1) if len(t.split()) < 15}
+    uncovered = [i for i in range(1, len(pages) + 1) if i not in covered and i not in blank]
+    over = [r for r in records if r["est_tokens"] > 1.05 * max_tokens]
+    tiny = sorted((r for r in records if r["est_tokens"] < 25), key=lambda r: r["est_tokens"])
+    codes = Counter(r["excl_code"] for r in records if r["excl_code"])
+    expected = [f"Excl{n:02d}" for n in range(1, 19)]
+    missing = [c for c in expected if c not in codes]
+    repeated = sorted(c for c, n in codes.items() if n > 1)
+    clause_recs = [r for r in records if r.get("chunk_type", "clause") == "clause"]
+    tbl_recs = [r for r in records if r.get("chunk_type") == "table"]
+    no_title = sum(1 for t in tbls if not t.title)
+    no_header = sum(1 for t in tbls if not t.header)
+    parts = sum(1 for r in clause_recs if r["part"] != "1/1")
+    sid = lambda r: r["chunk_id"].split(":", 1)[1]  # noqa: E731
+    L = ["", "=== QUALITY REPORT " + "=" * 50,
+         f"Mode: {mode} | pages: {len(pages)} | clauses: {len(clauses)} | chunks: {len(records)} "
+         f"({', '.join(f'{k}: {v}' for k, v in sorted(by_type.items()))})",
+         f"Authoritative chunks: {sum(1 for r in records if r['authoritative'])} | "
+         f"non-authoritative (side panels): {sum(1 for r in records if not r['authoritative'])}",
+         f"Chunk size (approx tokens): min {sizes[0]} | p10 {q(0.1)} | median {int(statistics.median(sizes))} | "
+         f"p90 {q(0.9)} | max {sizes[-1]}   (limit {max_tokens})",
+         f"  oversized (> limit +5%): {len(over)}" + (f"  e.g. {', '.join(sid(r) for r in over[:4])}" if over else "")
+         + f" | tiny (< 25 tokens): {len(tiny)}" + (f"  e.g. {', '.join(sid(r) for r in tiny[:4])}" if tiny else ""),
+         f"  clauses split into parts: {parts} chunks",
+         f"Exclusion codes: {len(codes)} of 18 found" + (f" | not in this document: {', '.join(missing)}" if missing else "")
+         + (f" | appear more than once: {', '.join(repeated)}" if repeated else ""),
+         f"Tables: {len(tbls)} on {len({t.page for t in tbls})} pages -> {len(tbl_recs)} chunks | "
+         f"without a title: {no_title} | without a header: {no_header}",
+         f"Side panels: {len(panels)} on {len({p['page'] for p in panels})} pages",
+         f"Rejected heading-like lines: {len(rejected)} | numbering gaps: {len(gaps)} | l->I repairs: {n_fixed}",
+         f"Duplicate chunk ids: {len(dups)}" + (f"  {', '.join(dups[:5])}" if dups else "   OK"),
+         f"Pages with no chunk (excluding near-blank pages): {len(uncovered)}"
+         + (f"  {uncovered[:15]}" if uncovered else "   OK"),
+         "=" * 70]
+    return "\n".join(L)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", type=Path, help="PDF, or .txt with pages separated by form feed")
@@ -544,6 +799,9 @@ def main(argv=None) -> int:
                     help="auto: detect side panels and store them as separate chunks; off: plain text extraction")
     ap.add_argument("--tables", choices=["auto", "off"], default="auto",
                     help="auto: ruled tables become row-level chunks (and leave the running text); off: plain text")
+    ap.add_argument("--mode", choices=["auto", "numbered", "outline"], default="auto",
+                    help="numbered: 2.1.33-style headings; outline: bold a./i./1. headings and bold defined terms; "
+                         "auto: numbered, and outline when numbering finds far too few clauses")
     ap.add_argument("--no-fix-l", action="store_true", help="do not repair 'l' misread for 'I' (ln -> In, lf -> If)")
     ap.add_argument("--debug", action="store_true", help="list rejected heading-like lines and number gaps")
     args = ap.parse_args(argv)
@@ -558,8 +816,8 @@ def main(argv=None) -> int:
             t.header = [fix_ocr_l(c) for c in t.header] if t.header else t.header
             t.body = [[fix_ocr_l(c) for c in r] for r in t.body]
     meta = load_meta(args.manifest, args.doc_id)
-    clauses, rejected, gaps = split_clauses(pages, strict_start=not args.partial,
-                                            check_top_level=not args.no_top_level_check)
+    clauses, rejected, gaps, mode = split_clauses_ex(pages, strict_start=not args.partial,
+                                                     check_top_level=not args.no_top_level_check, mode=args.mode)
     records = build_records(clauses, meta, args.max_tokens)
     records += build_panel_records(panels, records, meta, args.max_tokens)
     records += build_table_records(tbls, clauses, meta, args.max_tokens)
@@ -571,7 +829,7 @@ def main(argv=None) -> int:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
     toks = [r["est_tokens"] for r in records] or [0]
-    print(f"Pages: {len(pages)} | numbered clauses: {len(clauses)} | chunks: {len(records)} -> {out}")
+    print(f"Pages: {len(pages)} | numbered clauses: {len(clauses)} [{mode} mode] | chunks: {len(records)} -> {out}")
     print(f"Letter 'l' -> 'I' repairs: {0 if args.no_fix_l else n_fixed}" + (" (disabled)" if args.no_fix_l else ""))
     if args.tables == "auto":
         tp = sorted({t.page for t in tbls})
@@ -599,12 +857,15 @@ def main(argv=None) -> int:
             print(f"  rejected  p{p}: {ln}")
         for p, num, ln in gaps:
             print(f"  gap       p{p}: {num} | {ln}")
-    outline = [c for c in clauses if c.number.count(".") <= 1]
+    outline = [c for c in clauses if c.number.count(".") <= 1 and "/" not in c.number]
     print(f"Outline (sections and subsections, {len(outline)} of {len(clauses)} clauses):")
     for c in outline[:80]:
-        print(f"  p{c.page:<3} {c.number:<6} {short_title(c.first_line)[:70]}")
+        print(f"  p{c.page:<3} {c.number:<10} {short_title(c.first_line)[:70]}")
     big = sorted(records, key=lambda r: -r["est_tokens"])[:3]
     print("Largest chunks:", ", ".join(f"{r['chunk_id'].split(':', 1)[1]} ({r['est_tokens']})" for r in big))
+
+    print(quality_report(records, clauses, pages, tbls, panels, rejected, gaps, mode, args.max_tokens,
+                         0 if args.no_fix_l else n_fixed))
 
     if args.show:
         hits = [r for r in records if r["clause_number"] == args.show]

@@ -41,7 +41,7 @@ class Table:
 def clean_cell(cell) -> str:
     if not cell:
         return ""
-    parts = [p.strip() for p in str(cell).split("\n") if p.strip()]
+    parts = [p.strip() for p in re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(cell)).split("\n") if p.strip()]
     out = ""
     for p in parts:
         if not out:
@@ -218,6 +218,20 @@ _LABEL_LINE = re.compile(r"^[A-Z][\w+/&-]*(?: [\w+/&-]+){0,2}:\s")        # "Yea
 _HEADING_LINE = re.compile(r"^\d+(?:\.\d+)+\.?\s+\S|^\d+\.\s+[A-Z]")   # "4.50. Vaccination Cover", "5. Exclusions"
 
 
+_ITEM_START = re.compile(r"^(?:[a-z]{1,4}|\d{1,2})[.)]\s")
+_MID_SENTENCE = re.compile(r"[a-z)]\.\s+[A-Z]")
+
+
+def _body_like(text: str) -> bool:
+    """Running text rather than a caption: starts with a list marker ('viii. The Cumulative...') or has a full
+    stop followed by another sentence ('...form. The premium...')."""
+    if _HEADING_LINE.match(text):
+        return False
+    if text.endswith(".") and ":" not in text and len(text.split()) <= 8:      # the tail of a paragraph: 'Policy.'
+        return True
+    return bool(_ITEM_START.match(text)) or bool(_MID_SENTENCE.search(text))
+
+
 def title_above(lines, bbox, skip=None, max_lines: int = 4, max_chars: int = 180, max_gap: float = 26.0,
                 reach: float = 120.0):
     """-> (title, anchor) for a table at `bbox`, from the lines above it (objects with x0, y0, x1, y1, text).
@@ -236,6 +250,10 @@ def title_above(lines, bbox, skip=None, max_lines: int = 4, max_chars: int = 180
         text = norm(l.text)
         if top - l.y1 > max_gap or l.y1 < y0 - reach:
             break
+        if _body_like(text):                        # a wrapped line of running text, a list item: never a title
+            break
+        if got and getattr(cand[0], "bold", 0) >= 1 and getattr(l, "bold", 0) == 0:
+            break                                   # a bold caption does not extend into the regular paragraph above it
         n_words = len(text.split())
         if _SENT_END.search(text) and n_words >= 6 and not (n_words <= 10 and _LABEL_LINE.match(text)):
             break                                   # body text (a short 'Label: ...' line is a title, not body)
@@ -243,6 +261,8 @@ def title_above(lines, bbox, skip=None, max_lines: int = 4, max_chars: int = 180
         top = l.y0
         if len(got) >= max_lines or _HEADING_LINE.match(text):      # a title never extends above a clause heading
             break
+    while got and got[-1][:1].islower():            # a title cannot begin mid-sentence: the top lines are a wrapped paragraph
+        got.pop()
     title = " ".join(reversed(got))
     return (title if len(title) <= max_chars else ""), norm(cand[0].text)
 

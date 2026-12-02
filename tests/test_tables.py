@@ -211,6 +211,30 @@ def test_short_label_line_ending_in_a_full_stop_is_still_a_title():
     assert tb.title_above(lines, (60, 170, 500, 300))[0] == ""
 
 
+def test_title_is_not_taken_from_wrapped_paragraph_text_or_list_items():
+    L = lambda txt, y, b=0: lo.Line(60, y, 300, y + 10, txt, b)  # noqa: E731
+    box = (60, 170, 500, 300)
+    assert tb.title_above([L("respect of Hospitalization of the Insured Person for the bel", 150)], box)[0] == ""
+    assert tb.title_above([L("viii. The Cumulative Bonus shall be reduced in the same pro", 150)], box)[0] == ""
+    assert tb.title_above([L("Person in the proposal form. The premium that would be", 150)], box)[0] == ""
+    assert tb.title_above([L("List II- Items that are to be subsumed into Room Charges", 150)], box)[0].startswith("List II")
+    assert tb.title_above([L("4.50. Vaccination Cover We will pay for the following", 150)], box)[0].startswith("4.50.")
+
+
+def test_bold_caption_does_not_extend_into_the_regular_paragraph_above():
+    L = lambda txt, y, b=0: lo.Line(60, y, 300, y + 10, txt, b)  # noqa: E731
+    lines = [L("Premium is payable as shown in the table", 128, 0), L("Table A: Journey of earning points", 150, 2)]
+    assert tb.title_above(lines, (60, 170, 500, 300))[0] == "Table A: Journey of earning points"
+
+
+def test_paragraph_tail_is_not_a_title():
+    L = lambda txt, y: lo.Line(60, y, 300, y + 10, txt)  # noqa: E731
+    box = (60, 170, 500, 300)
+    assert tb.title_above([L("Policy.", 150)], box)[0] == ""
+    assert tb.title_above([L("Central Statistical Organisation (CSO).", 150)], box)[0] == ""
+    assert tb.title_above([L("Year 1: Once the Policy is bought.", 150)], box)[0] == "Year 1: Once the Policy is bought."
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
