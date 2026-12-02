@@ -50,6 +50,15 @@ ROMANS = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
 
 
 # ---------------------------------------------------------------- helpers
+# This PDF font puts a lowercase 'l' where a capital 'I' belongs: "ln case", "lnsured", "lf the", "lndia".
+# Only word-initial 'ln...' and the whole word 'lf' are touched, so "online", "self", URL paths and e-mails are safe.
+OCR_L = re.compile(r"(?<![\w/.@:-])l(?=n|f\b)")
+
+
+def fix_ocr_l(text: str) -> str:
+    return OCR_L.sub("I", text)
+
+
 def est_tokens(s: str) -> int:
     return int(len(s.split()) * 1.35) + 1
 
@@ -251,6 +260,19 @@ class ItemTracker:
         return level
 
 
+def split_inline_numbered(num: int, text: str) -> list[tuple[int, str]]:
+    """'Oral Chemotherapy 7. Robotic surgeries 8. Radio Surgeries' (item 6) -> items 6, 7, 8.
+    Only the exact next number, followed by a capital letter or '(', starts a new item."""
+    out = []
+    while True:
+        m = re.search(rf"\s{num + 1}\.\s+(?=[A-Z(])", text)
+        if not m:
+            break
+        out.append((num, text[:m.start()].rstrip()))
+        text, num = text[m.end():], num + 1
+    return out + [(num, text)]
+
+
 def to_atoms(body: list[tuple[int, str]]) -> list[Atom]:
     atoms: list[Atom] = []
     tr = ItemTracker()
@@ -258,6 +280,10 @@ def to_atoms(body: list[tuple[int, str]]) -> list[Atom]:
         m = ITEM.match(ln)
         if m:
             level = tr.classify(m["m"], m["t"])
+            if m["m"].isdigit():                # several numbered items printed on one line
+                for k, (num, text) in enumerate(split_inline_numbered(int(m["m"]), m["t"])):
+                    atoms.append(Atom(1, str(num), text, page, page, ""))
+                continue
             atoms.append(Atom(level, m["m"], m["t"], page, page, tr.parent_text if level == 2 else ""))
         elif NOTE.match(ln) or not atoms:
             atoms.append(Atom(0, "", ln, page, page))
@@ -343,6 +369,7 @@ def build_records(clauses: list[Clause], meta: dict, max_tokens: int) -> list[di
                 "doc_id": meta["doc_id"], "category": meta.get("category", ""),
                 "insurer": meta.get("insurer", ""), "plan": meta.get("plan", ""),
                 "uin": meta.get("uin", ""), "doc_type": meta.get("doc_type", ""),
+                "chunk_type": "clause", "authoritative": True,
                 "clause_number": c.number, "clause_title": short_title(c.first_line),
                 "section_path": path, "excl_code": excl, "part": ch["part"],
                 "page_start": ch["page_start"], "page_end": ch["page_end"],
@@ -354,12 +381,139 @@ def build_records(clauses: list[Clause], meta: dict, max_tokens: int) -> list[di
 
 
 # ---------------------------------------------------------------- IO + CLI
-def load_pages(src: Path) -> list[str]:
-    if src.suffix.lower() == ".pdf":
-        import fitz  # PyMuPDF
-        with fitz.open(src) as doc:
-            return [p.get_text() for p in doc]
-    return src.read_text(encoding="utf-8").split("\f")
+def process_page(n: int, lines: list, width: float, height: float, page_tables: list,
+                 sidebar: bool, state: dict):
+    """One page -> (main_text, [panel texts]); fills in header/title of its tables. No PDF library needed.
+
+    Lines inside a table's bounding box are taken out of the running text (they become table-row chunks),
+    then side-panel detection runs on what is left. `state` carries the header/title of a table that
+    continues on the next page."""
+    import layout, tables as tb
+    def inside(l):
+        cx, cy = (l.x0 + l.x1) / 2, (l.y0 + l.y1) / 2
+        return any(t.bbox[0] - 2 <= cx <= t.bbox[2] + 2 and t.bbox[1] - 2 <= cy <= t.bbox[3] + 2 for t in page_tables)
+    outside = [l for l in lines if not inside(l)]
+    if sidebar:
+        main, panels, _ = layout.split_page(outside, width, height)
+    else:
+        main, panels = "\n".join(l.text for l in outside), []
+    if not page_tables:
+        state.update(header=None, title="")
+    for t in page_tables:
+        hdr, body, cont = tb.resolve_header(t.rows, state.get("header"))
+        state["header"] = hdr or state.get("header")
+        t.continued = cont
+        t.header, t.body = tb.unfold_repeated(hdr, body)
+        title, t.anchor = tb.title_above(outside, t.bbox,
+                                         skip=lambda x: any(r.search(x) for r in DEFAULT_BOILERPLATE))
+        if cont and not title:
+            title = state.get("title", "")      # a continuation page repeats nothing: reuse the table's title
+        t.title = title
+        state["title"] = title                  # a new table never inherits the previous table's title
+    return main, panels
+
+
+def load_document(src: Path, sidebar: str = "auto", tables_mode: str = "auto"):
+    """-> (pages_main_text, panels, tables). Panels and tables are taken out of the main text."""
+    if src.suffix.lower() != ".pdf":
+        return src.read_text(encoding="utf-8").split("\f"), [], []
+    import fitz  # PyMuPDF
+    import layout, tables as tb
+    pages, panels, found_tables = [], [], []
+    state: dict = {}
+    with fitz.open(src) as doc:
+        for n, page in enumerate(doc, start=1):
+            if sidebar == "off" and tables_mode == "off":
+                pages.append(page.get_text())
+                continue
+            page_tables = tb.from_fitz(page, n) if tables_mode == "auto" else []
+            main, found, = process_page(n, layout.lines_from_fitz(page), page.rect.width, page.rect.height,
+                                        page_tables, sidebar == "auto", state)
+            pages.append(main)
+            panels += [{"page": n, "text": t} for t in found]
+            found_tables += page_tables
+    if found_tables:                                # resolve wrapped-word hyphens in cells from the document's own spelling
+        vocab = tb.build_vocab(pages + [c for t in found_tables for r in t.rows for c in r if c and "- " not in c])
+        fx = lambda s: tb.repair_wraps(s, vocab)  # noqa: E731
+        for t in found_tables:
+            t.title = fx(t.title)
+            t.header = [fx(c) for c in t.header] if t.header else t.header
+            t.body = [[fx(c) for c in r] for r in t.body]
+    return pages, panels, found_tables
+
+
+def owner_clause(t, clauses: list):
+    """The clause a table belongs to: the one whose text contains the line directly above the table.
+    A table at the top of a page continues the clause that was open when the previous page ended."""
+    norm = lambda x: re.sub(r"\s+", " ", fix_ocr_l(x)).strip()  # noqa: E731
+    before = [c for c in clauses if c.page <= t.page]
+    if t.anchor:
+        a = norm(t.anchor)
+        for c in reversed(before):
+            if c.page == t.page and a.endswith(norm(c.first_line)):          # the heading itself is right above
+                return c
+            if any(pg == t.page and norm(ln) == a for pg, ln in c.body):    # clause may have started pages earlier
+                return c
+    else:
+        earlier = [c for c in before if c.page < t.page]
+        if earlier:
+            return earlier[-1]
+    return before[-1] if before else None
+
+
+def build_table_records(tbls: list, clauses: list, meta: dict, max_tokens: int) -> list[dict]:
+    """Row-level chunks for ruled tables. Rows keep their column labels and stay whole."""
+    import tables as tb
+    label = f"{meta.get('plan') or meta['doc_id']} ({meta['insurer']})" if meta.get("insurer") else meta["doc_id"]
+    out, per_page = [], Counter()
+    for t in tbls:
+        per_page[t.page] += 1
+        rendered = [tb.render_row(t.header, r) for r in t.body]
+        owner = owner_clause(t, clauses)
+        path = [f"{n} {tt}" for n, tt in owner.path] if owner else []
+        cols = ", ".join(c for c in (t.header or []) if c)[:100]
+        title = t.title or (f"Table ({cols})" if cols else "Table")
+        chunks = tb.pack_rows(title, rendered, max_tokens)
+        for j, text in enumerate(chunks, start=1):
+            suffix = "" if len(chunks) == 1 else f"#{j}"
+            out.append({
+                "chunk_id": f"{meta['doc_id']}:table-p{t.page}-{per_page[t.page]}{suffix}",
+                "doc_id": meta["doc_id"], "category": meta.get("category", ""), "insurer": meta.get("insurer", ""),
+                "plan": meta.get("plan", ""), "uin": meta.get("uin", ""), "doc_type": meta.get("doc_type", ""),
+                "chunk_type": "table", "authoritative": True,
+                "clause_number": owner.number if owner else "", "clause_title": title,
+                "section_path": path, "excl_code": None, "part": f"{j}/{len(chunks)}",
+                "page_start": t.page, "page_end": t.page, "est_tokens": est_tokens(text), "text": text,
+                "embed_text": f"{label} | {' > '.join(path + [title])}\n{text}",
+            })
+    return out
+
+
+def build_panel_records(panels: list[dict], records: list[dict], meta: dict, max_tokens: int) -> list[dict]:
+    """Side panels ("Simplified for you") become their own chunks. They are plain-language explanations,
+    not binding policy text, so they are flagged authoritative=False and never mixed into a clause."""
+    label = f"{meta.get('plan') or meta['doc_id']} ({meta['insurer']})" if meta.get("insurer") else meta["doc_id"]
+    out = []
+    for k, pn in enumerate(panels, start=1):
+        page = pn["page"]
+        near = sorted({r["clause_number"] for r in records
+                       if r.get("chunk_type", "clause") == "clause" and r["page_start"] <= page <= r["page_end"]},
+                      key=lambda c: [int(x) for x in c.split(".")])[:8]
+        pieces = [a.text for a in explode(Atom(0, "", pn["text"], page, page), max_tokens - 12)]
+        for j, text in enumerate(pieces, start=1):
+            suffix = "" if len(pieces) == 1 else f"#{j}"
+            out.append({
+                "chunk_id": f"{meta['doc_id']}:panel-p{page}-{k}{suffix}",
+                "doc_id": meta["doc_id"], "category": meta.get("category", ""), "insurer": meta.get("insurer", ""),
+                "plan": meta.get("plan", ""), "uin": meta.get("uin", ""), "doc_type": meta.get("doc_type", ""),
+                "chunk_type": "simplified_panel", "authoritative": False,
+                "clause_number": "", "clause_title": "Simplified explanation (side panel)",
+                "section_path": [], "adjacent_clauses": near, "excl_code": None,
+                "part": f"{j}/{len(pieces)}", "page_start": page, "page_end": page,
+                "est_tokens": est_tokens(text), "text": text,
+                "embed_text": f"{label} | Simplified explanation (side panel, page {page})\n{text}",
+            })
+    return out
 
 
 def load_meta(manifest: Path, doc_id: str) -> dict:
@@ -386,14 +540,29 @@ def main(argv=None) -> int:
     ap.add_argument("--show", metavar="CLAUSE", help="print the chunk(s) of one clause, e.g. 5.1.2")
     ap.add_argument("--no-top-level-check", action="store_true",
                     help="accept bare 'N.' headings without requiring an 'N.1' child (documents without subsections)")
+    ap.add_argument("--sidebar", choices=["auto", "off"], default="auto",
+                    help="auto: detect side panels and store them as separate chunks; off: plain text extraction")
+    ap.add_argument("--tables", choices=["auto", "off"], default="auto",
+                    help="auto: ruled tables become row-level chunks (and leave the running text); off: plain text")
+    ap.add_argument("--no-fix-l", action="store_true", help="do not repair 'l' misread for 'I' (ln -> In, lf -> If)")
     ap.add_argument("--debug", action="store_true", help="list rejected heading-like lines and number gaps")
     args = ap.parse_args(argv)
 
-    pages = load_pages(args.source)
+    pages, panels, tbls = load_document(args.source, args.sidebar, args.tables)
+    n_fixed = sum(len(OCR_L.findall(t)) for t in pages) + sum(len(OCR_L.findall(pn["text"])) for pn in panels)
+    if not args.no_fix_l:
+        pages = [fix_ocr_l(t) for t in pages]
+        panels = [{**pn, "text": fix_ocr_l(pn["text"])} for pn in panels]
+        for t in tbls:
+            t.title, t.anchor = fix_ocr_l(t.title), fix_ocr_l(t.anchor)
+            t.header = [fix_ocr_l(c) for c in t.header] if t.header else t.header
+            t.body = [[fix_ocr_l(c) for c in r] for r in t.body]
     meta = load_meta(args.manifest, args.doc_id)
     clauses, rejected, gaps = split_clauses(pages, strict_start=not args.partial,
                                             check_top_level=not args.no_top_level_check)
     records = build_records(clauses, meta, args.max_tokens)
+    records += build_panel_records(panels, records, meta, args.max_tokens)
+    records += build_table_records(tbls, clauses, meta, args.max_tokens)
 
     out = args.out or REPO_ROOT / "data" / "processed" / f"{args.doc_id}.chunks.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -403,6 +572,18 @@ def main(argv=None) -> int:
 
     toks = [r["est_tokens"] for r in records] or [0]
     print(f"Pages: {len(pages)} | numbered clauses: {len(clauses)} | chunks: {len(records)} -> {out}")
+    print(f"Letter 'l' -> 'I' repairs: {0 if args.no_fix_l else n_fixed}" + (" (disabled)" if args.no_fix_l else ""))
+    if args.tables == "auto":
+        tp = sorted({t.page for t in tbls})
+        print(f"Tables: {len(tbls)} on {len(tp)} page(s)" + (f": {tp}" if tp else ""))
+        if args.debug:
+            for t in tbls:
+                o = owner_clause(t, clauses)
+                print(f"  table p{t.page}: {len(t.body)} rows, in clause {o.number if o else '?'}, "
+                      f"header={(t.header or [])[:4]}, title={t.title[:60]!r}" + (" (continued)" if t.continued else ""))
+    if args.sidebar == "auto":
+        pg = sorted({p["page"] for p in panels})
+        print(f"Side panels: {len(panels)} on {len(pg)} page(s)" + (f": {pg}" if pg else ""))
     print(f"Chunk size (approx tokens): min {min(toks)} | median {int(statistics.median(toks))} | max {max(toks)}")
     seen = UIN_IN_TEXT.search("\n".join(pages[:3]))
     if seen and meta.get("uin") and seen.group(1) != meta["uin"]:

@@ -250,6 +250,51 @@ Not covered.
     assert codes["3.1.1"] == "Excl12" and codes["3.1.2"] == "Excl13", codes
 
 
+def test_ocr_l_repair_is_narrow():
+    assert cs.fix_ocr_l("ln case of any grievance the lnsured Person of lndia, lf lnsurance (lnsured)") == \
+        "In case of any grievance the Insured Person of India, If Insurance (Insured)"
+    for keep in ("online self wolf elf", "https://www.nivabupa.com/lnk", "write to a@lnk.com", "ln-house is fine to skip"[3:]):
+        assert cs.fix_ocr_l(keep) == keep, keep
+
+
+def test_numbered_items_printed_on_one_line_and_grid_lists_stay_in_the_clause():
+    page = f"""{HEADER}
+1. Preamble
+Text.
+4. Benefits
+4.1. Hospital
+Text.
+4.2. Modern treatments
+4.2.1. We pay for the specified treatments, up to the plan limit,
+1. Uterine Artery
+Embolization
+2. Uterine Artery Embolization and HIFU
+3. Vaporisation of the prostrate
+4. Stem cell therapy:
+Hematopoietic stem cells
+5. Balloon
+Sinuplasty
+6. Oral Chemotherapy 7. Robotic surgeries 8. Stereotactic radio Surgeries
+9. Deep Brain
+stimulation
+4.3. Other
+Text.
+"""
+    clauses, _, _ = cs.split_clauses([page], strict_start=False)
+    assert [c.number for c in clauses] == ["1", "4", "4.1", "4.2", "4.2.1", "4.3"]
+    recs = cs.build_records(clauses, {"doc_id": "d", "insurer": "I", "plan": "P"}, 350)
+    text = next(r["text"] for r in recs if r["clause_number"] == "4.2.1")
+    assert "(1) Uterine Artery Embolization" in text and "(5) Balloon Sinuplasty" in text
+    assert "(6) Oral Chemotherapy\n(7) Robotic surgeries\n(8) Stereotactic radio Surgeries\n(9) Deep Brain stimulation" in text, text
+
+
+def test_inline_numbering_split_only_on_the_exact_next_number():
+    assert cs.split_inline_numbered(6, "Oral Chemotherapy 7. Robotic surgeries 8. Radio Surgeries") == \
+        [(6, "Oral Chemotherapy"), (7, "Robotic surgeries"), (8, "Radio Surgeries")]
+    assert cs.split_inline_numbered(3, "covers 2. lakh and 5. x") == [(3, "covers 2. lakh and 5. x")]
+    assert cs.split_inline_numbered(3, "limit 4. lowercase word follows") == [(3, "limit 4. lowercase word follows")]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
