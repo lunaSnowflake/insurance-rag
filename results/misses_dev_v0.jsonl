@@ -1,0 +1,10 @@
+{"id": "q003", "type": "lookup", "language": "en", "rr": 0.0}
+{"id": "q007", "type": "definition", "language": "en", "rr": 0.1111111111111111}
+{"id": "q010", "type": "lookup", "language": "en", "rr": 0.16666666666666666}
+{"id": "q011", "type": "lookup", "language": "en", "rr": 0.16666666666666666}
+{"id": "q017", "type": "lookup", "language": "en", "rr": 0.0}
+{"id": "q019", "type": "lookup", "language": "en", "rr": 0.16666666666666666}
+{"id": "q023", "type": "lookup", "language": "en", "rr": 0.1111111111111111}
+{"id": "q031", "type": "comparison", "language": "en", "rr": 0.0}
+{"id": "q039", "type": "lookup", "language": "hinglish", "rr": 0.0}
+{"id": "q042", "type": "lookup", "language": "hinglish", "rr": 0.0}

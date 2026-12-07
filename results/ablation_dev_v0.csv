@@ -1,0 +1,17 @@
+row,slice,n,hit@1,hit@3,hit@5,hit@10,recall@5,mrr
+clause+bm25,all,30,0.167,0.433,0.667,0.833,0.65,0.361
+clause+bm25,type=comparison,2,0.0,0.0,0.5,0.5,0.25,0.1
+clause+bm25,type=cross_clause,1,1.0,1.0,1.0,1.0,1.0,1.0
+clause+bm25,type=definition,3,0.0,0.0,0.667,1.0,0.667,0.17
+clause+bm25,type=lookup,19,0.0,0.368,0.579,0.789,0.579,0.243
+clause+bm25,type=table,5,0.8,1.0,1.0,1.0,1.0,0.9
+clause+bm25,language=en,24,0.167,0.417,0.667,0.875,0.646,0.366
+clause+bm25,language=hinglish,6,0.167,0.5,0.667,0.667,0.667,0.339
+fixed512+bm25,all,30,0.433,0.5,0.567,0.8,0.55,0.514
+fixed512+bm25,type=comparison,2,0.5,0.5,0.5,0.5,0.25,0.5
+fixed512+bm25,type=cross_clause,1,1.0,1.0,1.0,1.0,1.0,1.0
+fixed512+bm25,type=definition,3,0.333,0.333,0.333,1.0,0.333,0.431
+fixed512+bm25,type=lookup,19,0.368,0.368,0.474,0.737,0.474,0.436
+fixed512+bm25,type=table,5,0.6,1.0,1.0,1.0,1.0,0.767
+fixed512+bm25,language=en,24,0.417,0.5,0.583,0.833,0.562,0.51
+fixed512+bm25,language=hinglish,6,0.5,0.5,0.5,0.667,0.5,0.528

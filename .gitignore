@@ -1,3 +1,25 @@
+# Python / tooling
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
 venv/
+.ipynb_checkpoints/
+
+# Secrets (API keys for Gemini etc.)
+.env
+*.key
+
+# macOS
+.DS_Store
+
+# Embedding cache (regenerated; large)
+.cache/
+
+# Raw policy PDFs (large, third-party documents; keep sources.csv with URLs instead)
+data/raw/**/*.pdf
+
+# Generated chunk files (reproducible from the PDFs with clause_splitter.py)
+# data/processed/
+
 learnings/
-data/raw/
