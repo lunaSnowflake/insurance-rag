@@ -15,6 +15,12 @@ Rows produced: {clause, fixed512} x {bm25, dense, hybrid}   (choose with --retri
 Fair comparison: both rows search the same words; only the boundaries differ. A fixed window is a hit for
 a gold clause if it covers >= 50% of that clause's characters (or >= 50% of the window when the clause is
 longer than the window). No-answer questions have no gold and are excluded from recall/MRR.
+Two optional steps on top of any retriever (each is its own ablation row):
+  --scope        if the question names exactly one insurer ("Niva Bupa", "ICICI Lombard"), search only that
+                 document and drop the brand words from the query; if it names both or neither, search everything
+  --rerank 20 50 two-stage funnel: hybrid retrieves a pool of N candidates, a cross-encoder
+                 (BAAI/bge-reranker-v2-m3) reads question+chunk together and re-sorts them; the top k are kept
+Latency (ms/q) is the mean wall time of one rank() call, measured after a warm-up, with no result caching.
 BM25 needs nothing installed. Dense/hybrid need numpy + sentence-transformers (embeddings are cached in .cache/).
 Context cost: avg_tok@5 = average size (words+punctuation) of the top-5 chunks; a hit that costs 5 windows of 512 is
 not as good as one that costs 5 short clauses, so read hit@5 next to it.
@@ -23,18 +29,23 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import hashlib
+import os
 import json
 import math
 import re
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 TOK = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 WORD = re.compile(r"\w+", re.UNICODE)
 STOP = set("a an the of to in is are was be and or for on at by with as it its this that i my me do does can if "
            "what how which who when from under any".split())
 KS = (1, 3, 5, 10)
+VERSION = "r6-2026-12-08 (one-run phases: embed queries once, unload BGE-M3, then rerank; OOM auto-fallback)"
 
 
 def load_chunks(paths):
@@ -123,43 +134,117 @@ class BM25Retriever(Retriever):
         order = sorted(range(len(sc)), key=lambda i: -sc[i])[:k]
         return [self.units[i] for i in order]
 
+    def restrict(self, doc):
+        return BM25Retriever([u for u in self.units if u["doc"] == doc])
 
-class Embedder:
+
+def free_gpu_cache():
+    """Hand cached-but-unused GPU blocks back (the Apple MPS allocator otherwise keeps growing across calls)."""
+    try:
+        import torch
+        if torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+        elif torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def gpu_mem_gib():
+    try:
+        import torch
+        if torch.backends.mps.is_available():
+            return torch.mps.current_allocated_memory() / 2 ** 30
+    except Exception:
+        pass
+    return None
+
+
+_REPLAY = {"ms": 0.0}   # embedding time of queries embedded ahead of time and replayed from memory
+
+
+class QueryCache:
+    """Embed every question once, up front, remembering how long each took. Later rows replay the stored vector and
+    add the stored time to their latency, so ms/q stays honest while the model can be unloaded from the GPU."""
+    qcache = None
+    frozen = False
+
+    def encode_query(self, q):
+        if self.qcache is None:
+            self.qcache = {}
+        hit = self.qcache.get(q)
+        if hit is not None:
+            _REPLAY["ms"] += hit[1]
+            return hit[0]
+        if self.frozen:
+            raise RuntimeError(f"query was not embedded before the model was unloaded: {q[:60]!r}")
+        t0 = time.perf_counter()
+        v = self.encode([q], cache=False)[0]
+        self.qcache[q] = (v, (time.perf_counter() - t0) * 1000)
+        return v
+
+    def precompute(self, queries):
+        self.warm()
+        for q in dict.fromkeys(queries):
+            self.encode_query(q)
+        _REPLAY["ms"] = 0.0
+
+    def unload(self):
+        self.frozen = True
+
+
+class Embedder(QueryCache):
     """BGE-M3 via sentence-transformers (MPS on Apple silicon, CUDA, else CPU). Embeddings cached on disk."""
     name = "BAAI/bge-m3"
 
-    def __init__(self, cache_dir=Path(".cache/embeddings")):
+    def __init__(self, cache_dir=Path(".cache/embeddings"), device=None):
         self.cache_dir = cache_dir
+        self.device = device            # None = auto (mps > cuda > cpu); "cpu" is slower but never runs out of GPU memory
         self.model = None
 
     def _load(self):
         import torch
         from sentence_transformers import SentenceTransformer
-        dev = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
+        dev = self.device or ("mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu"))
         print(f"loading {self.name} on {dev} ...")
         self.model = SentenceTransformer(self.name, device=dev)
         self.model.max_seq_length = 1024
 
-    def encode(self, texts, batch_size=16):
+    def encode(self, texts, batch_size=16, cache=True):
         import numpy as np
         key = hashlib.sha1((self.name + "\x00" + "\x00".join(texts)).encode()).hexdigest()[:16]
         f = self.cache_dir / f"{key}.npy"
-        if f.exists():
+        if cache and f.exists():
             return np.load(f)
         if self.model is None:
             self._load()
         v = self.model.encode(texts, batch_size=batch_size, normalize_embeddings=True, show_progress_bar=len(texts) > 40)
         v = np.asarray(v, dtype="float32")
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        np.save(f, v)
+        free_gpu_cache()
+        if cache:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            np.save(f, v)
         return v
 
+    def warm(self):
+        self.encode(["warm up"], cache=False)
 
-class HashEmbedder:
+    def unload(self):
+        """Drop the model and hand its GPU memory back before the reranker is loaded."""
+        self.frozen = True
+        self.model = None
+        gc.collect()
+        free_gpu_cache()
+
+
+class HashEmbedder(QueryCache):
     """Test double: bag-of-words hashed into 256 dims. Lets the plumbing be tested without downloading a model."""
     name = "hash"
 
-    def encode(self, texts, batch_size=16):
+    def warm(self):
+        pass
+
+    def encode(self, texts, batch_size=16, cache=True):
         import numpy as np
         v = np.zeros((len(texts), 256), dtype="float32")
         for i, t in enumerate(texts):
@@ -170,15 +255,30 @@ class HashEmbedder:
 
 
 class DenseRetriever(Retriever):
-    def __init__(self, units, embedder, field="text"):
+    def __init__(self, units, embedder, field="text", mat=None):
         super().__init__(units)
-        self.emb = embedder
-        self.mat = embedder.encode([u[field] for u in units])
+        self.emb, self.field = embedder, field
+        self.mat = embedder.encode([u[field] for u in units]) if mat is None else mat
+        import numpy as np
+        if not np.isfinite(self.mat).all():
+            raise RuntimeError("document embeddings contain NaN/inf: delete .cache/embeddings and rerun "
+                               "(add --embed-device cpu if it happens again)")
 
     def rank(self, q, k):
-        sims = self.mat @ self.emb.encode([q])[0]
+        import numpy as np
+        qv = self.emb.encode_query(q)
+        if not np.isfinite(qv).all():
+            raise RuntimeError(f"query embedding has NaN/inf for {q[:60]!r}: GPU memory problem; rerun with --embed-device cpu")
+        with np.errstate(all="ignore"):     # some macOS BLAS builds raise spurious FP warnings on finite data
+            sims = self.mat @ qv
+        if not np.isfinite(sims).all():
+            raise RuntimeError("similarity scores contain NaN/inf (BLAS problem); rerun with --embed-device cpu")
         order = sims.argsort()[::-1][:k]
         return [self.units[i] for i in order]
+
+    def restrict(self, doc):
+        idx = [i for i, u in enumerate(self.units) if u["doc"] == doc]
+        return DenseRetriever([self.units[i] for i in idx], self.emb, self.field, self.mat[idx])
 
 
 class HybridRetriever(Retriever):
@@ -195,6 +295,134 @@ class HybridRetriever(Retriever):
                 score[u["id"]] = score.get(u["id"], 0.0) + 1.0 / (self.k0 + r)
                 by_id[u["id"]] = u
         return [by_id[i] for i in sorted(score, key=lambda i: -score[i])[:k]]
+
+    def restrict(self, doc):
+        parts = [p.restrict(doc) for p in self.parts]
+        return HybridRetriever(parts[0].units, parts, self.k0, self.depth)
+
+
+class CrossEncoder:
+    """BAAI/bge-reranker-v2-m3: scores (question, chunk) pairs jointly. Slow per pair, so only used on a short pool."""
+    name = "BAAI/bge-reranker-v2-m3"
+
+    def __init__(self, device=None, max_length=512, batch_size=4):
+        self.model, self.device, self.max_length, self.batch_size = None, device, max_length, batch_size
+        self.fell_back = False
+
+    def _load(self):
+        import torch
+        from sentence_transformers import CrossEncoder as CE
+        dev = self.device or ("mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu"))
+        print(f"loading {self.name} on {dev} (max_length={self.max_length}, batch={self.batch_size}) ...")
+        self.model = CE(self.name, device=dev, max_length=self.max_length)
+
+    def predict(self, pairs, batch_size=None):
+        """Score pairs. On a GPU out-of-memory error: free the cache and halve the batch; at batch 1 move to CPU."""
+        if self.model is None:
+            self._load()
+        bs = batch_size or self.batch_size
+        while True:
+            try:
+                out = self.model.predict(pairs, batch_size=bs, show_progress_bar=False)
+                break
+            except RuntimeError as e:
+                if "out of memory" not in str(e).lower():
+                    raise
+                gc.collect()
+                free_gpu_cache()
+                if bs > 1:
+                    bs = max(1, bs // 2)
+                    self.batch_size = bs
+                    print(f"  reranker out of GPU memory: retrying with batch={bs}")
+                elif self.device != "cpu":
+                    print("  reranker still out of GPU memory at batch=1: continuing on CPU "
+                          "(slower; ms/q of the rerank rows now mixes devices)")
+                    self.model, self.device, self.fell_back = None, "cpu", True
+                    gc.collect()
+                    free_gpu_cache()
+                    self._load()
+                else:
+                    raise
+        free_gpu_cache()
+        return [float(x) for x in out]
+
+    def warm(self):
+        self.predict([("warm up", "warm up")])
+
+
+class HashCrossEncoder:
+    """Test double: word-overlap fraction of the question found in the chunk. No model download."""
+    name = "hash"
+
+    def warm(self):
+        pass
+
+    def predict(self, pairs, batch_size=8):
+        out = []
+        for q, t in pairs:
+            qs, ts = set(tokenize(q)), set(tokenize(t))
+            out.append(len(qs & ts) / max(1, len(qs)))
+        return out
+
+
+class RerankRetriever(Retriever):
+    """Stage 1: `base` returns a pool of `pool` candidates. Stage 2: the cross-encoder re-sorts them."""
+
+    def __init__(self, base, ce, pool, field="text"):
+        super().__init__(base.units)
+        self.base, self.ce, self.pool, self.field = base, ce, pool, field
+
+    def rank(self, q, k):
+        cand = self.base.rank(q, max(self.pool, k))
+        if not cand:
+            return []
+        sc = self.ce.predict([(q, u[self.field]) for u in cand])
+        order = sorted(range(len(cand)), key=lambda i: -sc[i])[:k]
+        return [cand[i] for i in order]
+
+    def restrict(self, doc):
+        return RerankRetriever(self.base.restrict(doc), self.ce, self.pool, self.field)
+
+
+# Brand words that identify an insurer in a question. Keys are doc_id prefixes. Add one line per new insurer.
+INSURER_PATTERNS = {
+    "nb-": re.compile(r"\b(niva|bupa|reassure)\b", re.I),
+    "icici": re.compile(r"\b(icici|lombard)\b", re.I),
+}
+
+
+def _pattern_for(doc):
+    for prefix, pat in INSURER_PATTERNS.items():
+        if doc.startswith(prefix):
+            return pat
+    return None
+
+
+def detect_docs(q, docs):
+    """Documents whose insurer is named in the question."""
+    return [d for d in docs if _pattern_for(d) and _pattern_for(d).search(q)]
+
+
+def strip_brand(q, doc):
+    pat = _pattern_for(doc)
+    return re.sub(r"\s+", " ", pat.sub(" ", q)).strip() if pat else q
+
+
+class ScopedRetriever(Retriever):
+    """If exactly one insurer is named, search only its document with the brand words removed (they carry no
+    information inside a single document, and BM25 over-weights them). Otherwise search everything unchanged."""
+
+    def __init__(self, base):
+        super().__init__(base.units)
+        self.base = base
+        self.docs = sorted({u["doc"] for u in base.units})
+        self.by_doc = {d: base.restrict(d) for d in self.docs}
+
+    def rank(self, q, k):
+        hit = detect_docs(q, self.docs)
+        if len(hit) == 1:
+            return self.by_doc[hit[0]].rank(strip_brand(q, hit[0]), k)
+        return self.base.rank(q, k)
 
 
 def score_question(ranked, gold):
@@ -221,12 +449,31 @@ def evaluate(retr, questions):
         gold = q["gold_chunks"]
         if not gold:
             continue
+        _REPLAY["ms"] = 0.0
+        t0 = time.perf_counter()
         ranked = retr.rank(q["question"], max(KS))
+        ms = (time.perf_counter() - t0) * 1000 + _REPLAY["ms"]
         hit, rec, rr = score_question(ranked, gold)
         cost = sum(len(TOK.findall(u["text"])) for u in ranked[:5]) / max(1, len(ranked[:5]))
-        per.append(dict(id=q["id"], type=q["type"], language=q["language"], hit=hit, rec=rec, rr=rr, cost=cost,
+        per.append(dict(id=q["id"], type=q["type"], language=q["language"], author=q.get("author", "?"),
+                        ngold="1" if len(gold) == 1 else "2+", hit=hit, rec=rec, rr=rr, cost=cost, ms=ms,
                         top1=ranked[0]["id"] if ranked else ""))
     return per
+
+
+def pool_ceiling(retr, questions, n):
+    """Best a reranker could possibly do with a pool of n: share of questions with any / all gold chunks in the
+    retriever's top n. If this is low, a bigger pool is needed before reranking can help."""
+    anyhit = full = total = 0
+    for q in questions:
+        gold = q["gold_chunks"]
+        if not gold:
+            continue
+        got = {g for u in retr.rank(q["question"], n) for g in gold if g in u["spans"]}
+        total += 1
+        anyhit += bool(got)
+        full += len(got) == len(gold)
+    return anyhit / max(1, total), full / max(1, total)
 
 
 def summarise(per, label):
@@ -236,12 +483,15 @@ def summarise(per, label):
             return None
         d = {f"hit@{k}": sum(r["hit"][k] for r in rows) / n for k in KS}
         d["recall@5"] = sum(r["rec"][5] for r in rows) / n
+        d["full@5"] = sum(r["rec"][5] >= 1.0 for r in rows) / n      # ALL gold chunks of the question in the top 5
+        d["full@10"] = sum(r["rec"][10] >= 1.0 for r in rows) / n
         d["mrr"] = sum(r["rr"] for r in rows) / n
         d["avg_tok@5"] = sum(r["cost"] for r in rows) / n
+        d["ms"] = sum(r["ms"] for r in rows) / n
         d["n"] = n
         return d
     out = [(label, "all", agg(per))]
-    for key in ("type", "language"):
+    for key in ("type", "language", "author", "ngold"):
         for v in sorted({r[key] for r in per}):
             out.append((label, f"{key}={v}", agg([r for r in per if r[key] == v])))
     return out
@@ -256,12 +506,23 @@ def main(argv=None):
     ap.add_argument("--overlap", type=float, default=0.10)
     ap.add_argument("--retrievers", nargs="+", default=["bm25"], choices=["bm25", "dense", "hybrid"])
     ap.add_argument("--embedder", default="bge-m3", choices=["bge-m3", "hash"])
+    ap.add_argument("--sets", nargs="+", default=["clause", "fixed"], choices=["clause", "fixed"])
+    ap.add_argument("--scope", action="store_true", help="add insurer-scoped rows (+scope)")
+    ap.add_argument("--rerank", nargs="+", type=int, default=[], metavar="POOL",
+                    help="add hybrid+rerank rows with these candidate pool sizes, e.g. --rerank 20 50")
+    ap.add_argument("--embed-device", default=None, choices=["cpu", "mps", "cuda"],
+                    help="default: auto. Use cpu if the GPU runs out of memory (slower, always works)")
+    ap.add_argument("--rerank-device", default=None, choices=["cpu", "mps", "cuda"])
+    ap.add_argument("--rerank-max-len", type=int, default=512, help="token limit per (question, chunk) pair")
+    ap.add_argument("--rerank-batch", type=int, default=4)
+    ap.add_argument("--reranker", default="bge-reranker-v2-m3", choices=["bge-reranker-v2-m3", "hash"])
     ap.add_argument("--embed-field", default="text", choices=["text", "embed_text"],
                     help="what the clause row embeds; embed_text = breadcrumb/contextual version")
     ap.add_argument("--verified-only", action="store_true", help="skip rows with verified_by_human false")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--misses", type=Path, help="write per-question misses (hit@5 = 0) of every row here")
     a = ap.parse_args(argv)
+    print(f"retrieval_eval {VERSION}")
 
     rows = load_chunks(a.chunks)
     qs = [json.loads(l) for l in open(a.golden, encoding="utf-8") if l.strip()]
@@ -274,37 +535,97 @@ def main(argv=None):
     if bad:
         raise SystemExit(f"gold ids not in chunk files: {bad}")
 
-    emb = HashEmbedder() if a.embedder == "hash" else Embedder()
-    sets = [("clause", clause_units(rows), a.embed_field), (f"fixed{a.size}", fixed_units(rows, a.size, a.overlap), "text")]
-    table, pq, first = [], {}, None
+    emb = HashEmbedder() if a.embedder == "hash" else Embedder(device=a.embed_device)
+    ce = HashCrossEncoder() if a.reranker == "hash" else CrossEncoder(a.rerank_device, a.rerank_max_len, a.rerank_batch)
+    all_sets = {"clause": ("clause", clause_units(rows), a.embed_field),
+                "fixed": (f"fixed{a.size}", fixed_units(rows, a.size, a.overlap), "text")}
+    sets = [all_sets[n] for n in a.sets]
+    need_bm = bool({"bm25", "hybrid"} & set(a.retrievers)) or bool(a.rerank)
+    need_de = bool({"dense", "hybrid"} & set(a.retrievers)) or bool(a.rerank)
+
+    # ---- Phase 0: build every retriever (document embeddings come from the disk cache after the first run)
+    variants, hybrids = [], {}          # variants: (label, retriever, needs_reranker, n_chunks)
     for name, units, field in sets:
-        bm = BM25Retriever(units) if ({"bm25", "hybrid"} & set(a.retrievers)) else None
-        de = DenseRetriever(units, emb, "etext" if field == "embed_text" else "text") \
-            if ({"dense", "hybrid"} & set(a.retrievers)) else None
+        f = "etext" if field == "embed_text" else "text"
+        bm = BM25Retriever(units) if need_bm else None
+        de = DenseRetriever(units, emb, f) if need_de else None
+        hy = HybridRetriever(units, [bm, de]) if bm and de else None
+        hybrids[name] = hy
         tag = "(ctx)" if field == "embed_text" else ""
-        for rname in a.retrievers:
-            r = {"bm25": bm, "dense": de, "hybrid": HybridRetriever(units, [bm, de]) if bm and de else None}[rname]
-            label = f"{name}{tag}+{rname}"
-            per = evaluate(r, qs)
-            pq[label] = per
-            first = first or label
-            table += summarise(per, label)
-            print(f"{label}: {len(units)} chunks")
+        base = [(r, {"bm25": bm, "dense": de, "hybrid": hy}[r], False) for r in a.retrievers]
+        base += [(f"hybrid+rerank{n}", RerankRetriever(hy, ce, n, f), True) for n in a.rerank]
+        if a.scope:
+            base += [(lab.replace("hybrid+", "hybrid+scope+") if lab.startswith("hybrid+") else lab + "+scope",
+                      ScopedRetriever(r), nce) for lab, r, nce in list(base)]
+        variants += [(f"{name}{tag}+{lab}", r, nce, len(units)) for lab, r, nce in base]
+
+    # ---- Phase 1: embed every question once (plus the brand-stripped versions that +scope will ask for)
+    if need_de:
+        docs = sorted({r["doc_id"] for r in rows})
+        texts = []
+        for q in qs:
+            if not q["gold_chunks"]:
+                continue
+            texts.append(q["question"])
+            hit = detect_docs(q["question"], docs)
+            if a.scope and len(hit) == 1:
+                texts.append(strip_brand(q["question"], hit[0]))
+        print(f"embedding {len(set(texts))} distinct questions once ...")
+        emb.precompute(texts)
+
+    # ---- Phase 2: every row that does not need the reranker (BM25, dense, hybrid, +scope)
+    pq, first = {}, variants[0][0]
+
+    def run(label, r, n_chunks):
+        pq[label] = evaluate(r, qs)
+        mem = gpu_mem_gib()
+        print(f"{label}: {n_chunks} chunks" + (f"   [gpu {mem:.1f} GiB]" if mem is not None else ""))
+
+    for label, r, nce, n_chunks in variants:
+        if not nce:
+            run(label, r, n_chunks)
+    if a.rerank:
+        print("\npool ceiling (share of questions whose gold chunk(s) are inside the candidate pool; "
+              "reranking cannot beat this):")
+        for name, units, field in sets:
+            for lab, r in [("hybrid", hybrids[name])] + ([("hybrid+scope", ScopedRetriever(hybrids[name]))] if a.scope else []):
+                for n in sorted(set(a.rerank)):
+                    ah, fu = pool_ceiling(r, qs, n)
+                    print(f"  {name:<10}{lab:<14} pool {n:>3}: any-gold {ah:.2f}   all-gold {fu:.2f}")
+
+    # ---- Phase 3: unload BGE-M3, then load the reranker and run the rerank rows
+    if any(nce for _, _, nce, _ in variants):
+        if need_de:
+            emb.unload()
+            mem = gpu_mem_gib()
+            print("\nBGE-M3 unloaded" + (f"   [gpu {mem:.1f} GiB]" if mem is not None else "") + "; loading reranker ...")
+        ce.warm()
+        for label, r, nce, n_chunks in variants:
+            if nce:
+                run(label, r, n_chunks)
+        if getattr(ce, "fell_back", False):
+            print("NOTE: the reranker ran out of GPU memory and finished on the CPU; its ms/q mixes devices.")
+
+    table = []
+    for label, r, nce, n_chunks in variants:
+        table += summarise(pq[label], label)
+    LW = max(26, max(len(l) for l in pq) + 2)
     print(f"\nsplit={a.split}  questions with gold={len(pq[first])}  (no-answer excluded)\n")
-    print(f"{'row':<26}{'slice':<20}{'n':>3} " + " ".join(f"{'hit@'+str(k):>7}" for k in KS) + f"{'rec@5':>8}{'MRR':>7}{'tok@5':>7}")
+    print(f"{'row':<{LW}}{'slice':<20}{'n':>3} " + " ".join(f"{'hit@'+str(k):>7}" for k in KS)
+          + f"{'rec@5':>8}{'full@5':>7}{'MRR':>7}{'tok@5':>7}{'ms/q':>8}")
     for label, sl, d in table:
         if d:
-            print(f"{label:<26}{sl:<20}{d['n']:>3} " + " ".join(f"{d['hit@'+str(k)]:7.2f}" for k in KS)
-                  + f"{d['recall@5']:8.2f}{d['mrr']:7.2f}{d['avg_tok@5']:7.0f}")
+            print(f"{label:<{LW}}{sl:<20}{d['n']:>3} " + " ".join(f"{d['hit@'+str(k)]:7.2f}" for k in KS)
+                  + f"{d['recall@5']:8.2f}{d['full@5']:7.2f}{d['mrr']:7.2f}{d['avg_tok@5']:7.0f}{d['ms']:8.0f}")
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
         with open(a.out, "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["row", "slice", "n"] + [f"hit@{k}" for k in KS] + ["recall@5", "mrr", "avg_tok@5"])
+            w.writerow(["row", "slice", "n"] + [f"hit@{k}" for k in KS] + ["recall@5", "full@5", "full@10", "mrr", "avg_tok@5", "ms_per_q"])
             for label, sl, d in table:
                 if d:
                     w.writerow([label, sl, d["n"]] + [round(d[f"hit@{k}"], 3) for k in KS]
-                               + [round(d["recall@5"], 3), round(d["mrr"], 3), round(d["avg_tok@5"])])
+                               + [round(d["recall@5"], 3), round(d["full@5"], 3), round(d["full@10"], 3), round(d["mrr"], 3), round(d["avg_tok@5"]), round(d["ms"], 1)])
     if a.misses:
         with open(a.misses, "w") as f:
             for label, per in pq.items():
