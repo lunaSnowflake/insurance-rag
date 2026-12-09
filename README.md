@@ -7,8 +7,8 @@ document does not say.
 
 > Status: **retrieval stage measured on the dev split.** Ingestion is done. The golden set has grown from 45 to 116
 > questions and was made harder (see below). All retrieval rows (BM25, dense, hybrid, insurer scope, reranker) are
-> measured on the 78 dev questions with gold (Run 4); best so far is hybrid + rerank20 (hit@5 0.99, MRR 0.90).
-> Not yet done: the `--embed-field text` rows, the test split, raw-PDF fixed baseline.
+> measured on the 78 dev questions with gold (Run 4, plus Run 5 for the breadcrumb ablation); best so far is
+> hybrid(ctx) + rerank20 (hit@5 0.99, MRR 0.90). Not yet done: the test split, raw-PDF fixed baseline.
 > Generation, abstention, LLM-judge calibration and the serving layer are not built yet. Nothing here uses data
 > from any employer; all sources are public (see `data/raw/sources.csv`).
 
@@ -170,6 +170,136 @@ RAGAS-style scores, and a single overall accuracy.
 ceiling (more chances the gold chunk is inside) but cost roughly proportionally more latency and GPU memory. The
 harness prints the pool ceiling so the trade-off is measured, not guessed.
 
+## How each row works, step by step
+
+Every row in the results tables is the same pipeline with one part swapped. First the part all rows share, then what
+each row does in step B.
+
+```
+A RUN (all rows)
+|
++-- A. SETUP, once
+|     +-- A1. Read golden_set.jsonl. Keep split=dev, verified, has a gold chunk  -> 78 questions
+|     |        (10 no-answer questions have no gold chunk, so retrieval cannot score them)
+|     +-- A2. Read the two chunk files -> 432 chunks. Each chunk has:
+|     |        text        = the clause as written
+|     |        embed_text  = one-line breadcrumb + the clause   ("ReAssure 3.0 (Niva Bupa) | 4 Exclusions > 4.9 ...")
+|     +-- A3. Build the search tools: a BM25 word index, and one vector per chunk (read from the .cache/ folder)
+|     +-- A4. Turn every question into a vector ONCE and keep it, so later rows do not repeat the work
+|
++-- B. FOR EACH OF THE 78 QUESTIONS, FOR EACH ROW  (what differs per row, see below)
+|     +-- result: a ranked list of chunks, best first
+|
++-- C. SCORE the list against the gold chunk(s) of that question  (same for every row)
+|     +-- find the position of each gold chunk in the list
+|     +-- hit@k   = 1 if ANY gold chunk is in the top k  (k = 1, 3, 5, 10), else 0
+|     +-- full@k  = 1 if ALL gold chunks are in the top k
+|     +-- recall@5 = share of the gold chunks found in the top 5
+|     +-- rr      = 1 / position of the first gold chunk (position 1 -> 1.0, 4 -> 0.25, not in top 10 -> 0)
+|     +-- tok@5   = size of the top-5 chunks;  ms = time taken
+|
++-- D. AVERAGE over questions -> the "all" line, then again per slice (type, language, author, one vs many gold)
+      +-- every (row, question) where no gold chunk is in the top 5 is written to the misses file
+```
+
+Example used below (the real question q001, gold chunk `nb-reassure30-pw:2.1.15`):
+*"i pay my niva bupa reassure premium every month.. if i miss the due date by few days will my policy lapse? how many days grace do i get??"*
+The numbers inside the examples are made up to show the arithmetic; the real ones are in the results tables.
+
+**Row `BM25`** (keywords only, no model)
+```
+B. question -> ranked list
+   +-- lower-case, split into words, drop filler words (the, is, how ...)
+   +-- for each of the 432 chunks, add up a score for every question word the chunk contains:
+   |      rare word (e.g. "grace", "lapse")  -> big points
+   |      common word                         -> small points
+   |      same word repeated                  -> a bit more, with a limit
+   |      long chunk                          -> points are reduced (length correction)
+   +-- sort chunks by score, highest first
+```
+Strength: exact words and numbers. Weakness: "niva" and "bupa" are rare words, so any short chunk that mentions the
+brand scores high (the "magnet" chunks in the misses file). No sense of meaning ("lapse" vs "policy ends").
+
+**Row `dense`** (meaning, BGE-M3)
+```
+B. question -> ranked list
+   +-- BGE-M3 turns the question into a vector (a list of 1024 numbers = a point in "meaning space")
+   +-- every chunk also has a 1024-number vector, made by the SAME BGE-M3 model (see note below)
+   +-- similarity of the question to each chunk = dot product of the two vectors (cosine, as they are length 1)
+   +-- sort chunks by similarity, highest first
+```
+**Note: chunks are converted with BGE-M3 too, just earlier.** The chunk text never changes, so all 432 chunks are
+converted once, in step A3 of the first run, and saved in `.cache/embeddings/` (one file per set of texts; the file name is
+a hash of the model name and the exact texts, so changing `text` to `embed_text`, or editing a chunk, makes a new file
+automatically). Later runs just load the file. Only the question is new each time, so only the question is converted
+while searching. It must be the same model for both sides: a vector is only comparable with vectors from the model
+that made it, as two different models use different "maps". Every vector has 1024 numbers, so a question and a chunk can be
+compared with one multiplication. This is also why `ms/q` for dense (about 34 ms) is mostly the time to convert one question.
+Strength: paraphrase, Hinglish ("grace" ~ "late payment allowed"). Weakness: can pick a clause on the same topic
+that answers a different question (see the near-miss examples in "How to read the misses").
+
+**Row `hybrid`** (BM25 + dense, merged by rank)
+```
+B. question -> ranked list
+   +-- run BM25  -> its top 50 list
+   +-- run dense -> its top 50 list
+   +-- each list gives every chunk points = 1 / (60 + position in that list)
+   +-- add the points a chunk got from the two lists, sort by the total
+```
+Example: chunk A is 1st in BM25 and 3rd in dense: 1/61 + 1/63 = 0.0164 + 0.0159 = 0.0323.
+Chunk B is 2nd in BM25 and 1st in dense: 1/62 + 1/61 = 0.0161 + 0.0164 = 0.0325. B wins: being good in both lists beats
+being very good in one. Only the positions matter, so the two different score scales never have to be compared.
+
+**Where does the 60 come from?** It is the constant `k0` of Reciprocal Rank Fusion, from the paper that introduced the
+method (Cormack, Clarke and Buttcher, SIGIR 2009), where it was picked by trying values on their test collections; it
+has been the usual default since. It is a smoothing knob, not a law. Without it (`1 / position`), rank 1 would score
+1.0 and rank 2 only 0.5: one list's favourite would nearly always win. With 60, rank 1 scores 0.01639 and rank 2
+0.01613, only 1.6% less, so the fused result depends on *agreement between lists*, not on one list's top pick. A small
+value (say 5) makes the top positions dominate; a large value (say 1000) makes every position count almost the same.
+**We have not tuned it on our data**; it is a default. Because the golden set is small, changing it to whatever scores best
+on dev would be over-tuning. If tested, it goes in as a sensitivity row (`k0` = 10 / 60 / 100) to show the result does
+not depend on it, not as a search for the best value.
+
+**Rows `hybrid + rerank20` and `hybrid + rerank50`** (two-stage funnel)
+```
+B. question -> ranked list
+   +-- stage 1: hybrid gives a pool of N candidates   (N = 20 or 50)
+   +-- stage 2: the cross-encoder bge-reranker-v2-m3 reads each pair "question + chunk" TOGETHER
+   |            and gives one relevance score per pair   (N pairs per question)
+   +-- sort the N candidates by that score; the top ones are the answer list
+```
+The first stage compares two summaries (vectors) that were made separately. The cross-encoder reads the question and
+the clause side by side, so it catches "which clause actually answers this". It is too slow to run on all 432 chunks
+(or 100,000 in a real system), so it only sees the N that hybrid shortlisted. It cannot find a chunk outside the pool;
+that is the pool ceiling. `rerank20` = 20 pairs per question (about 3 s here), `rerank50` = 50 pairs (about 9 s).
+
+**Rows with `+scope`** (add a step before B; works with any retriever above)
+```
+B. question -> ranked list
+   +-- look for brand words:  niva|bupa|reassure -> Niva Bupa document;  icici|lombard -> ICICI document
+   +-- exactly ONE insurer named?
+   |      yes -> make a brand-stripped copy of the question, search ONLY that insurer's chunks with the copy
+   |             "i pay my niva bupa reassure premium ..." -> "i pay my premium every month.. if i miss the due date ..."
+   |             then continue as BM25 / dense / hybrid / hybrid + rerank on the smaller set
+   |      no (none or both named) -> do nothing, search all 432 chunks with the original question
+```
+Why strip the brand: inside one insurer's document the brand word does not help find the right clause, and BM25 gives
+it too much weight.
+
+### About the "38 brand-stripped copies"
+
+- **What they are:** 38 of the 78 dev questions name exactly one insurer. For those, `strip_brand()` makes a second
+  version of the question with the brand words removed (shown above). The other 40 name none or both and are searched
+  as written.
+- **When they are made:** while the program runs, nothing is saved. Step A4 makes them once so BGE-M3 turns them into
+  vectors only once; the same function runs again inside the `+scope` rows. They are not new questions and are not in
+  the golden set.
+- **Why `n` stays 78:** `n` counts questions. A question is still one question whether it is searched with its
+  original wording or the stripped copy. "116 distinct questions" in the output is 78 originals + 38 stripped copies
+  = the number of texts BGE-M3 has to turn into vectors (the 78 originals are for the rows without `+scope`).
+- **Where they are used:** only in the `+scope` rows (bm25, dense, hybrid and both rerank rows: the cross-encoder also
+  reads the stripped copy). Rows without `+scope` never see them.
+
 ## Results
 
 ### Run 3: BM25 and insurer scope on the 116-question set (dev, 78 questions with gold)
@@ -260,6 +390,47 @@ unscoped although it searches fewer chunks, which is unexplained and probably ma
 property of the method without re-timing. The differences between neighbouring rows are mostly 1-3 questions. These are
 dev numbers used for choosing settings; the test split is still untouched.
 
+### Run 5: does the breadcrumb (`embed_text`) help? Same command with `--embed-field text` (dev, 78 questions)
+
+Same chunks, questions and rows as Run 4; the only change is what the models read: the bare clause (`text`) instead of
+breadcrumb + clause (`(ctx)`). BM25 reads bare text in both, so its rows are identical (a free check). Columns are
+`hit@1 / hit@5 / full@5 / MRR`.
+
+| Row | `text` | `(ctx)` |
+|---|---|---|
+| dense | 0.54 / 0.88 / 0.74 / 0.69 | 0.62 / 0.85 / 0.67 / 0.72 |
+| hybrid | 0.55 / 0.92 / 0.82 / 0.70 | 0.63 / 0.92 / 0.77 / 0.76 |
+| hybrid + rerank20 | 0.69 / 0.96 / 0.82 / 0.79 | **0.83 / 0.99 / 0.87 / 0.90** |
+| hybrid + rerank50 | 0.67 / 0.91 / 0.76 / 0.77 | 0.82 / 0.99 / 0.86 / 0.89 |
+| dense + scope | 0.63 / 0.94 / 0.79 / 0.77 | 0.65 / 0.88 / 0.71 / 0.75 |
+| hybrid + scope | 0.67 / 0.92 / 0.81 / 0.78 | 0.64 / 0.94 / 0.78 / 0.77 |
+| hybrid + scope + rerank20 | 0.79 / 0.99 / 0.85 / 0.88 | 0.83 / 0.97 / 0.83 / 0.90 |
+| hybrid + scope + rerank50 | 0.79 / 0.99 / 0.81 / 0.87 | 0.82 / 0.96 / 0.82 / 0.89 |
+
+Pool ceiling with `text`: pool 20 any-gold 0.99 / all-gold 0.92; pool 50 any-gold 1.00 / all-gold 0.99 (with `(ctx)`:
+1.00 / 0.94 and 1.00 / 0.99).
+
+What this shows:
+1. **With the reranker and no scope, the breadcrumb clearly helps ordering:** hit@1 0.69 -> 0.83, MRR 0.79 -> 0.90, hit@5
+   0.96 -> 0.99. That is about 11 more questions with the right clause at rank 1, well beyond noise (1 question = 1.3
+   points). The reranker also reads the breadcrumb.
+2. **In the first stage the result is mixed.** `(ctx)` gives better top-1 ordering (hybrid hit@1 0.55 -> 0.63, MRR 0.70
+   -> 0.76) but the same hit@5 (0.92) and a *lower* full@5 (0.82 -> 0.77); dense hit@5 is 0.88 with `text` vs 0.85 with
+   `(ctx)`. So the earlier claim (Run 1) that the breadcrumb helps holds for ordering and for the reranker, not for
+   "is the clause somewhere in the top 5". A possible reason, not tested: the breadcrumb makes sibling clauses of one
+   section look alike, so they crowd each other.
+3. **With `+scope` the gap shrinks or reverses** (hybrid + scope + rerank20: hit@5 0.99 `text` vs 0.97 `(ctx)`, MRR
+   0.88 vs 0.90, within noise). Hypothesis: much of the breadcrumb's value is that it tells the model which insurer a
+   clause belongs to, and scope gives that information another way. Consistent with the data, not proven.
+4. **A bigger pool hurts `text`:** rerank50 is worse than rerank20 (hit@5 0.91 vs 0.96; the definition slice drops from
+   0.86 to 0.71), probably because more look-alike clauses reach the reranker. With `(ctx)` the two are equal. Pool 20
+   stays the choice.
+5. **Decision:** keep `(ctx)` as the default: best single pipeline is hybrid(ctx) + rerank20 without scope, and it does
+   not depend on the user naming the insurer. Both settings are now backed by a row.
+
+**File-name warning:** this run was started with the same `--out results/ablation_dev_v4.csv` as Run 4, so it
+overwrote that file on the author's machine. Use a new name per run (for example `ablation_dev_v4_text.csv`).
+
 ### Run 1 (earlier set): dense and hybrid on 30 dev questions, with BGE-M3
 
 Kept as a record. It used the first 45 questions only (30 with gold on dev), so it is **not comparable** to Run 3.
@@ -313,6 +484,45 @@ labelling problem)? Magnet example: for q003 BM25 ranks Niva `4.43 Health Vouche
 "Niva Bupa" and that short chunk mentions the brand twice, while the real answer (`6.1.1`) never names the brand and
 uses different words ("free look" vs "return/changed my mind"). Shorter chunks also get a larger score per matched
 word. Fixes in this repo: the insurer filter (`+scope`), dense/hybrid retrieval, and reranking.
+
+### Reading the Run 4 misses file (`(ctx)` rows, 78 dev questions)
+
+Each line is one (row, question) pair where no gold chunk was in the top 5. `rr` 0.17 = best gold chunk at rank 6,
+0.14 = rank 7, 0.11 = rank 9, 0 = not in the top 10.
+
+| Row | Misses (of 78) | What the misses look like |
+|---|---|---|
+| BM25 | 18 | `nb-reassure30-pw:4.43` (Health Vouchers, mentions the brand) is the wrong first answer for 5 of them (q002, q010, q011, q030, q031); ICICI `d.13.c` wellness for 3 (q018, q023, q039); the ICICI consumer-price illustration for 2 (q017, q079). Short brand-mentioning chunks win. |
+| dense | 12 | 10 of 12 are Hinglish. 8 of 12 are near misses (gold at rank 6-7, just outside the top 5); only 4 are not in the top 10 (q023, q072, q089, q113). Meaning is roughly right, the order is not. |
+| hybrid | 6 | q017, q019, q023, q026, q089, q094 |
+| BM25 / dense / hybrid + scope | 12 / 9 / 5 | Scope helps (BM25 18 -> 12, dense 12 -> 9, hybrid 6 -> 5; q019 is fixed in hybrid). In BM25 the comparison questions q030 and q031 still lose to `4.43`: they need both insurers, so scope does not fire for them. |
+| hybrid + rerank20 and rerank50 | 1 / 1 | only **q094** |
+| hybrid + scope + rerank20 / 50 | 2 / 3 | q094, q026 (and q023 for rerank50) |
+
+What the reranker fixed: of the 6 hybrid misses (q017, q019, q023, q026, q089, q094) it fixed 5, leaving only q094.
+
+The stubborn ones, with what the top result was (checked against the chunk text):
+- **q026** (accident, both hands cut, how much %): gold is the *Permanent Total Disability* table (`table-p15-1`, any 2
+  limbs). The system returns the sibling *Permanent Partial Disability* table (`table-p15-2`, "each arm at the shoulder
+  joint 70%"). Same topic, neighbouring table, plausible but wrong: a real retrieval error, not a labelling one.
+- **q023** (informed ICICI 3 days after discharge, within how many days must I tell them?): gold is `g.i.1.b.i`
+  (notice of claim). The system returns `g.i.1.b.iii` (the 30-day claim *documents* deadline) or `f.i.4` (complete
+  discharge). The word "discharge" in the question pulls in clauses about discharge. Sibling-clause confusion.
+- **q089** (order in which ICICI uses base sum insured, reset benefit, loyalty bonuses ...): gold is `g.i#2` (claim
+  administration, the payment order). The system returns `d.7 Reset Benefit`, because the question lists benefit
+  names and that clause defines one of them. The answer lives in a chunk that does not use those words as headings.
+- **q094** (my brother is a qualified surgeon, will doctor fee be paid if he operates?): the only miss left after
+  reranking, and a miss for *every* row. Gold needs two chunks from two documents: Niva `5.2.5` (unrecognised
+  physician) and ICICI `c.ii#2` (definition of Medical Practitioner, which excludes close relatives). The question
+  uses "saga bhai" and never says "relative" or "immediate family", names no insurer, and asks about "operation" and
+  "doctor fee", so hybrid returns surgery and treatment clauses and the reranker ranks ICICI `d.1 Inpatient
+  Treatment` first. The pool does contain a gold chunk (ceiling 1.00), so the reranker moved it out of the top 10.
+  This is the kind of failure a Hinglish query rewrite ("saga bhai" -> "brother, immediate family member") could fix;
+  it is on the Next list. It is also a two-document question typed `definition`; a `comparison` label would fit better.
+
+Patterns: (1) keyword search is fooled by short chunks that repeat the brand; (2) dense search is fooled by
+neighbouring clauses on the same topic; (3) the reranker fixes most of both because it reads question and clause
+together; (4) what remains needs either rewriting the question or retrieving per insurer.
 
 ## Stack
 
@@ -371,14 +581,52 @@ of the script (no version line) lacks the memory fixes and will crash the same w
 
 ## Next
 
-1. Read `results/misses_dev_v4.jsonl` for the reranked rows (the one definition question, the `claude_draft` hit@1
-   gap, q105); run once more with `--embed-field text` for the non-`(ctx)` rows so `(ctx)` has its own ablation row
-   on this set; re-time latency on an idle machine. Decision so far: pool 20, no scope when reranking.
-2. Clean the golden set: decide on q116; keep growing toward 150-200 with more author-written questions, including
-   brand-less questions about facts both policies share (they need gold chunks from both).
-3. Raw-PDF fixed-chunk baseline and a stricter fixed-window hit rule.
-4. Hinglish query rewrite / normalisation; per-insurer retrieval for comparison questions (they need chunks from both
-   documents and are the weakest slice).
-5. Generation with clause citations and abstention (the 10 trap questions); LLM judge calibrated against hand labels.
-6. Serving layer (FastAPI, Docker, caching, latency and cost per query); final numbers on the untouched test split.
-7. Try the pipeline on a third insurer before claiming it generalises.
+Done: Run 4 (`(ctx)`), Run 5 (`text`), misses read. Decision so far: `(ctx)`, pool 20, hybrid + rerank20; scope is
+optional once the reranker is on. Effort: S = under an hour, M = an evening, L = several evenings.
+
+**A. Housekeeping (S)**
+1. Sync the author's golden CSV (`wording_checked`, the four stray-script words) into `data/eval/`; decide on q116.
+2. Use a new `--out` / `--misses` name per run (Run 5 overwrote Run 4's CSV).
+3. Fix `data/raw/sources.csv` (Reassure 3.0 UIN `NBHHLIP27059V022627`, the CIS row UIN, three regulatory rows without
+   URLs); commit code, tests, README and `.gitignore`.
+
+**B. Know how much to trust the numbers, without new questions (S-M)**
+4. Make the harness save one line per (row, question) instead of only misses, then compute **bootstrap confidence
+   intervals** and **paired comparisons** between rows. With 78 questions a score of 0.92 is only known to about
+   +/-0.06, but a paired test on the same questions is much tighter and answers "is rerank20 really better than
+   hybrid?" properly. This replaces most of the need for more questions (see next section).
+5. Sensitivity rows for RRF `k0` (10 / 60 / 100) and pool size (10 / 20 / 30), to show results do not hinge on defaults.
+
+**C. Fix the failures we understand, with generic methods (M each)**
+6. **Hinglish query normalisation**: have an LLM rewrite the question into plain English before retrieval (one fixed
+   prompt, pinned model name). Not a hand-made word list built from the dev misses. One new row; judge it on the Hinglish
+   slice and q094-type questions.
+7. **Per-insurer retrieval for multi-document questions**: take the top results from each insurer's document and merge,
+   when the question names no insurer. Targets q094, q105 and the comparison slice.
+8. Raw-PDF fixed-chunk baseline and a stricter fixed-window hit rule (the fairness fix for the chunking comparison).
+
+**D. The rest of the system (L)**
+9. **Generation with clause citations and abstention**: answer model, citations to chunk ids, refuse on the 10 trap
+   questions. Metrics: citation accuracy, faithfulness, abstention on traps vs wrongly refusing answerable questions.
+10. **LLM judge calibrated on about 30 hand-labelled answers**, with a different model than the answer model.
+11. Serving layer (FastAPI, Postgres + pgvector, Docker), caching, latency and cost per query; re-time on an idle machine.
+
+**E. Claims (M)**
+12. Final numbers on the untouched test split, once, after the pipeline is frozen.
+13. Try a third insurer before saying anything about generalisation.
+
+### Getting more evaluation signal without writing more questions
+
+The golden set is 116 rows (106 with gold, split 78 dev / 28 test). Ways to get more out of it, from cheapest:
+1. **Measure the uncertainty instead of shrinking it** (step 4 above). Costs no questions and no author time.
+2. **Synthetic questions from chunks, kept as a separate tier.** An LLM drafts questions from random chunks (including
+   Hinglish and typo styles); a script checks each is answerable from its chunk. The author verifies only a random
+   sample of about 20% to estimate the error rate. Report these in their own table ("synthetic, sample-verified"), never
+   merged into the headline hand-verified numbers. Weaker evidence, but cheap, and good for catching big regressions.
+3. **Noise variants of existing questions** (typo, spacing, Hindi-script vs Roman spelling). They add no new coverage
+   but test robustness. Rule: a variant stays in the same split as its parent, or dev and test leak into each other.
+4. **Public question sources** (insurers' own FAQ pages, public forum posts) with the gold clause found by the author.
+   Slow, but they are real user wording, which AI drafts are not.
+5. Do not tune on the 28 test questions to get more data. They are for the final run only.
+For the sizes involved: to know a 0.90 score to +/-0.05 you need about 140 scored questions; to compare two rows on the
+same questions you need far fewer, which is why step 4 comes first.
