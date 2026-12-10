@@ -5,10 +5,10 @@ built so that every component earns its place with a number in an ablation table
 Customers ask in English, Hindi and Hinglish; answers must cite the clause, and the system must refuse when the
 document does not say.
 
-> Status: **retrieval stage measured on the dev split.** Ingestion is done. The golden set has grown from 45 to 116
+> Status: **retrieval stage measured on the dev split.** Ingestion is done. The golden set has grown from 45 to 115
 > questions and was made harder (see below). All retrieval rows (BM25, dense, hybrid, insurer scope, reranker) are
-> measured on the 78 dev questions with gold (Run 4, plus Run 5 for the breadcrumb ablation); best so far is
-> hybrid(ctx) + rerank20 (hit@5 0.99, MRR 0.90). Not yet done: the test split, raw-PDF fixed baseline.
+> measured on the 77 dev questions with gold, with confidence intervals (Run 6; Runs 4-5 are the first version on 78);
+> best so far is hybrid(ctx) + rerank20 (hit@1 0.83, hit@5 0.99, MRR 0.90). Not yet done: the test split, raw-PDF fixed baseline.
 > Generation, abstention, LLM-judge calibration and the serving layer are not built yet. Nothing here uses data
 > from any employer; all sources are public (see `data/raw/sources.csv`).
 
@@ -23,10 +23,10 @@ reranker, Hinglish handling). If a component does not move a number, it does not
 | Stage | State |
 |---|---|
 | Layout-aware PDF ingestion (two structurally different insurers) | Done, 62 unit tests |
-| Golden set: 116 questions, human-verified, one consistent noisy Hinglish/typo style, trap questions | Done (v4); growing toward 150-200 |
-| Retrieval harness: BM25, dense (BGE-M3), hybrid (RRF), insurer filter, cross-encoder rerank, strict metrics, memory-safe one-run mode | Done, 14 unit tests (76 in total) |
-| BM25 / insurer-filter rows on the 116-question set | Done (below) |
-| Dense, hybrid, scope, rerank rows on the 116-question set (dev) | Done (Run 4 below) |
+| Golden set: 115 questions, human-verified, one consistent noisy Hinglish/typo style, trap questions | Done (v4); growing toward 150-200 |
+| Retrieval harness: BM25, dense (BGE-M3), hybrid (RRF), insurer filter, cross-encoder rerank, strict metrics, memory-safe one-run mode, per-question output + confidence intervals | Done, 20 unit tests (82 in total) |
+| BM25 / insurer-filter rows on the 115-question set | Done (below) |
+| Dense, hybrid, scope, rerank rows, with confidence intervals (dev) | Done (Run 6 below) |
 | Hinglish query rewrite | Next |
 | Generation with citations and abstention | Not started |
 | LLM-as-judge calibrated on hand labels | Not started |
@@ -67,13 +67,13 @@ Each chunk record carries `chunk_id`, `doc_id`, `clause_number`, `clause_title`,
 
 ## Golden set (`data/eval/`)
 
-116 questions with gold chunk id(s), a short reference answer, and tags (type, language, difficulty, author,
+115 questions with gold chunk id(s), a short reference answer, and tags (type, language, difficulty, author,
 insurer). Every row was **verified by the project author against the PDFs** (`verified_by_human`).
 
 **How it was built (four rounds)**
 1. **q001-q045**: short, clean questions drafted by an AI assistant from the real chunk text, phrased as a customer
    would, not in the policy's wording.
-2. **q046-q116**: 71 harder questions in the style real users type: typos (`preium`, `hosptal`, `wating`), punctuation
+2. **q046-q115**: 70 harder questions (71 were drafted; q116, a weaker duplicate of q061, was removed) in the style real users type: typos (`preium`, `hosptal`, `wating`), punctuation
    noise (`??`, `..`), Hindi/English code-mixing, colloquial Hindi (`motiyabind`, `kaan ka mail`, `kutta kaat liya`),
    long multi-part questions. 55 were AI-drafted from chunk text, 16 written by the author.
 3. **De-leaking pass**: the first version of round 2 quoted marketing feature names that BM25 could match literally
@@ -85,8 +85,8 @@ insurer). Every row was **verified by the project author against the PDFs** (`ve
    quality. The first 45 were reworded into the same style: situation context, typos and `??` noise, code-mixing.
    Result: 16.7 vs 19.0 content words, 47% vs 48% Hinglish. **Only wording changed**: gold chunks, reference answers,
    types, difficulty and splits are identical (checked by script). Original wording is kept in `question_v0`, a
-   side-by-side review file is `data/eval/rewrite_review_q001_q045.csv`, and `wording_checked` marks rows whose new
-   wording the author has yet to re-read. Facts that exist in both policies (grace period, free look, ...) keep a loose
+   side-by-side review file is `data/eval/rewrite_review_q001_q045.csv`, and `wording_checked` is `true` for all 45
+   (the author re-read each new wording). Facts that exist in both policies (grace period, free look, ...) keep a loose
    insurer cue ("niva", "icici lombard"); without one the question would be ambiguous between the two policies and
    the single gold chunk would be unfair. The previous version is archived in `data/eval/archive/`.
 
@@ -94,14 +94,14 @@ insurer). Every row was **verified by the project author against the PDFs** (`ve
 
 | Type | Count | | Language | Count | | Author | Count |
 |---|---|---|---|---|---|---|---|
-| lookup | 57 | | English | 61 | | claude_draft | 45 |
+| lookup | 56 | | English | 60 | | claude_draft | 45 |
 | table | 19 | | Hinglish | 55 | | gemini_draft | 55 |
-| cross-clause | 11 | | | | | user_draft | 16 |
+| cross-clause | 11 | | | | | user_draft | 15 |
 | comparison | 11 | | | | | | |
 | definition | 8 | | | | | | |
 | no-answer | 10 | | | | | | |
 
-- 50 of 116 questions need **two or more** gold chunks (cross-clause and comparison questions, plus multi-clause
+- 49 of 115 questions need **two or more** gold chunks (cross-clause and comparison questions, plus multi-clause
   lookups). 80% of the round-2 questions name no insurer (they are about features that exist in only one policy);
   93% of the first 45 name one (they ask about facts both policies have).
 - `author` records who drafted the wording (`claude_draft`, `gemini_draft`, `user_draft`); the first 45 were drafted by
@@ -111,22 +111,20 @@ insurer). Every row was **verified by the project author against the PDFs** (`ve
   out-of-corpus topic (tax benefit under 80D), absent-from-wording items (claim settlement ratio, COVID), and a
   near-miss where the wording says "as per the Policy Schedule" with no number. They have no gold chunk; they are
   scored later on abstention, not on retrieval.
-- **Dev / test split:** 85 dev (78 with gold chunks), 31 test (28 with gold). Tuning uses dev only; the test split is
+- **Dev / test split:** 84 dev (77 with gold chunks), 31 test (28 with gold). Tuning uses dev only; the test split is
   untouched until final numbers.
 - Human verification caught real errors: e.g. two reference answers had drifted from "60 months" to "6 months" for the
   moratorium period; both policies say sixty continuous months.
 
 **Known issues / open items**
-- Four questions (q057, q069, q075, q080) had stray Devanagari or Arabic-script words from the rewriting step. The
-  author reports fixing them in their working copy of the CSV. **That copy still has to be synced into `data/eval/`**;
-  until then the repo copy still contains the stray words (this does not change gold chunks or answers).
-- The author reports re-reading all reworded q001-q045 and setting `wording_checked=true` in their working copy (same
-  sync caveat as above). q036 (LASIK) and q045 (COVID) are no-answer questions and were kept deliberately vague about
-  power/treatment so they stay unanswerable.
-- q116 is a weaker copy of q061 (it drops the "airline SMS came 8 hours before departure" detail the answer depends
-  on); consider deleting it.
+- Done: the four stray-script words (q057, q069, q075, q080) are fixed and `wording_checked` is `true` for q001-q045 in
+  the repo copy (synced from the author's CSV; BM25 rows on the synced file reproduce the author's numbers exactly).
+  q036 (LASIK) and q045 (COVID) are no-answer questions and were kept deliberately vague about power/treatment so they
+  stay unanswerable.
+- Done: q116 (a weaker copy of q061 that dropped the "airline SMS came 8 hours before departure" detail) was removed.
+  The previous file is archived as `data/eval/archive/golden_set_v4_with_q116_and_stray_words.csv`.
 - Reference answers still use marketing feature names (that is fine for answers, not for queries).
-- 116 is still small: one question moves a dev score by about 1.3 points. Target is 150-200.
+- 115 is still small: one question moves a dev score by about 1.3 points. Target is 150-200.
 
 ## Metrics
 
@@ -179,7 +177,7 @@ each row does in step B.
 A RUN (all rows)
 |
 +-- A. SETUP, once
-|     +-- A1. Read golden_set.jsonl. Keep split=dev, verified, has a gold chunk  -> 78 questions
+|     +-- A1. Read golden_set.jsonl. Keep split=dev, verified, has a gold chunk  -> 77 questions
 |     |        (10 no-answer questions have no gold chunk, so retrieval cannot score them)
 |     +-- A2. Read the two chunk files -> 432 chunks. Each chunk has:
 |     |        text        = the clause as written
@@ -288,21 +286,21 @@ it too much weight.
 
 ### About the "38 brand-stripped copies"
 
-- **What they are:** 38 of the 78 dev questions name exactly one insurer. For those, `strip_brand()` makes a second
+- **What they are:** 38 of the 77 dev questions name exactly one insurer. For those, `strip_brand()` makes a second
   version of the question with the brand words removed (shown above). The other 40 name none or both and are searched
   as written.
 - **When they are made:** while the program runs, nothing is saved. Step A4 makes them once so BGE-M3 turns them into
   vectors only once; the same function runs again inside the `+scope` rows. They are not new questions and are not in
   the golden set.
 - **Why `n` stays 78:** `n` counts questions. A question is still one question whether it is searched with its
-  original wording or the stripped copy. "116 distinct questions" in the output is 78 originals + 38 stripped copies
-  = the number of texts BGE-M3 has to turn into vectors (the 78 originals are for the rows without `+scope`).
+  original wording or the stripped copy. "115 distinct questions" in the output is 77 originals + 38 stripped copies
+  (116 = 78 + 38 in the first runs, before q116 was removed) = the number of texts BGE-M3 has to turn into vectors (the 78 originals are for the rows without `+scope`).
 - **Where they are used:** only in the `+scope` rows (bm25, dense, hybrid and both rerank rows: the cross-encoder also
   reads the stripped copy). Rows without `+scope` never see them.
 
 ## Results
 
-### Run 3: BM25 and insurer scope on the 116-question set (dev, 78 questions with gold)
+### Run 3: BM25 and insurer scope on the first 116-question version (dev, 78 questions with gold)
 
 Real numbers on the style-aligned set; BM25 needs no model. Run 4 below reproduces these BM25 rows exactly.
 
@@ -333,7 +331,9 @@ What this shows:
    credited for each; it reads about 3.4x the context (509 vs 151 tokens). The fairer comparison is on dense and hybrid
    (Run 1), where the blurry window embeddings lose clearly.
 
-### Run 4: every retrieval row on the 116-question set (dev, 78 questions with gold), one command
+### Run 4: every retrieval row on the first 116-question version (dev, 78 questions with gold), one command
+
+Superseded for the final reading by Run 6 (same rows, cleaned set, with confidence intervals). Kept as the record of how the findings first appeared; note that some of its findings do not survive the paired tests in Run 6.
 
 Chunking: clause-aware, embedding text `(ctx)`. BGE-M3 on Apple M4 Air (MPS). Files: `results/ablation_dev_v4.csv`,
 `results/misses_dev_v4.jsonl` (kept on the author's machine). The BM25 and BM25+scope rows match Run 3 to the digit,
@@ -390,7 +390,7 @@ unscoped although it searches fewer chunks, which is unexplained and probably ma
 property of the method without re-timing. The differences between neighbouring rows are mostly 1-3 questions. These are
 dev numbers used for choosing settings; the test split is still untouched.
 
-### Run 5: does the breadcrumb (`embed_text`) help? Same command with `--embed-field text` (dev, 78 questions)
+### Run 5: does the breadcrumb (`embed_text`) help? Same command with `--embed-field text` (first version, dev, 78 questions)
 
 Same chunks, questions and rows as Run 4; the only change is what the models read: the bare clause (`text`) instead of
 breadcrumb + clause (`(ctx)`). BM25 reads bare text in both, so its rows are identical (a free check). Columns are
@@ -431,6 +431,82 @@ What this shows:
 **File-name warning:** this run was started with the same `--out results/ablation_dev_v4.csv` as Run 4, so it
 overwrote that file on the author's machine. Use a new name per run (for example `ablation_dev_v4_text.csv`).
 
+### Run 6 (current reading): cleaned 115-question set, 95% ranges and paired tests (dev, 77 questions with gold)
+
+Same command as Runs 4-5 plus `--per-question`, then `compare_rows.py`. Changes since Run 4: q116 removed, stray-script
+words fixed (so the dev set is 77 questions), and `ms/q` is from a different session. Misses file: identical to Run 4's.
+Each cell is the score with its 95% range in brackets (`(ctx)` embeddings).
+
+| Row | hit@1 | hit@5 | full@5 | MRR |
+|---|---|---|---|---|
+| BM25 | 0.45 [0.34-0.57] | 0.77 [0.68-0.86] | 0.58 [0.47-0.69] | 0.58 [0.49-0.67] |
+| BM25 + scope | 0.58 [0.47-0.69] | 0.84 [0.75-0.92] | 0.68 [0.57-0.78] | 0.71 [0.62-0.79] |
+| dense | 0.61 [0.51-0.71] | 0.84 [0.77-0.92] | 0.66 [0.56-0.77] | 0.72 [0.64-0.80] |
+| dense + scope | 0.65 [0.55-0.75] | 0.88 [0.81-0.95] | 0.70 [0.60-0.81] | 0.75 [0.67-0.83] |
+| hybrid | 0.62 [0.51-0.73] | 0.92 [0.86-0.97] | 0.77 [0.66-0.86] | 0.75 [0.68-0.83] |
+| hybrid + scope | 0.64 [0.53-0.74] | 0.94 [0.87-0.99] | 0.78 [0.69-0.87] | 0.76 [0.69-0.84] |
+| **hybrid + rerank20** | **0.83 [0.74-0.91]** | **0.99 [0.96-1.00]** | **0.87 [0.79-0.94]** | **0.90 [0.84-0.95]** |
+| hybrid + rerank50 | 0.82 [0.73-0.90] | 0.99 [0.96-1.00] | 0.86 [0.78-0.94] | 0.89 [0.83-0.94] |
+| hybrid + scope + rerank20 | 0.83 [0.74-0.91] | 0.97 [0.94-1.00] | 0.83 [0.74-0.91] | 0.89 [0.84-0.95] |
+| hybrid + scope + rerank50 | 0.82 [0.73-0.90] | 0.96 [0.91-1.00] | 0.82 [0.73-0.90] | 0.88 [0.82-0.94] |
+
+Neighbouring rows overlap a lot, which is why the paired test matters. Every row against **hybrid**, on the same 77
+questions. Cell = difference (A minus hybrid), then how many questions only A got right vs only hybrid got right. Verdict:
+**clear** = the range of the difference excludes 0 *and* the exact sign test has p < 0.05; **borderline** = only one of
+the two says so; **unclear** = neither. (MRR has no sign test, so its verdict uses the range only.)
+
+| A (vs hybrid) | hit@1 | hit@5 | full@5 | MRR |
+|---|---|---|---|---|
+| BM25 | -0.17 (6 vs 19) clear | -0.16 (1 vs 13) clear | -0.18 (2 vs 16) clear | -0.17 clear |
+| BM25 + scope | -0.04 (8 vs 11) unclear | -0.08 (1 vs 7) borderline | -0.09 (2 vs 9) borderline | -0.05 unclear |
+| dense | -0.01 (9 vs 10) unclear | -0.08 (2 vs 8) unclear | -0.10 (3 vs 11) borderline | -0.04 unclear |
+| dense + scope | +0.03 (10 vs 8) unclear | -0.04 (1 vs 4) unclear | -0.07 (2 vs 7) unclear | -0.01 unclear |
+| hybrid + scope | +0.01 (4 vs 3) unclear | +0.01 (1 vs 0) unclear | +0.01 (1 vs 0) unclear | +0.01 unclear |
+| rerank20 | **+0.21 (19 vs 3) clear** | +0.07 (5 vs 0) borderline | +0.10 (9 vs 1) clear | +0.15 clear |
+| rerank50 | +0.20 (18 vs 3) clear | +0.07 (5 vs 0) borderline | +0.09 (8 vs 1) clear | +0.14 clear |
+| scope + rerank20 | +0.21 (20 vs 4) clear | +0.05 (4 vs 0) borderline | +0.07 (7 vs 2) unclear | +0.14 clear |
+| scope + rerank50 | +0.20 (19 vs 4) clear | +0.04 (3 vs 0) unclear | +0.05 (6 vs 2) unclear | +0.13 clear |
+
+What survives, and what does not:
+1. **Solid: reranking fixes the ordering.** Rank-1 correct goes up by 21 points (19 questions gained, 3 lost) and MRR by
+   0.15. The hit@5 gain (+0.07, 5 vs 0) is only borderline because hybrid already had the right clause in its top 5 for
+   92% of questions; most of what the reranker adds is putting it first.
+2. **Solid: hybrid beats BM25** on every metric (hit@5: 13 questions gained, 1 lost).
+3. **Not established: hybrid vs dense.** hit@5 0.92 vs 0.84 looks big, but it is 8 questions vs 2 (p = 0.11, range touches
+   0); only full@5 is borderline. In Runs 4-5 this looked like a clear win; it is a lead to test on more questions.
+4. **Not established: insurer scope** for anything except BM25. With hybrid it changes one question; with dense the
+   result is unclear; with the reranker it adds nothing (hit@5 0.97 with scope vs 0.99 without). The Run 4 reading that
+   scope "helps the first stage a little" was within noise for dense and hybrid. The BM25 benefit is real (Run 3).
+   Scope also needs the user to name the insurer, which the reranker pipeline does not. **Scope is out of the default
+   pipeline.**
+5. **Pool 20 vs 50:** rerank50 is never better than rerank20 (same direction, lower or equal on every metric) and costs
+   about 3x the time (16 s vs 4.7 s per query on MPS). The two were not compared pairwise yet: run
+   `--pairs "clause(ctx)+hybrid+rerank50" "clause(ctx)+hybrid+rerank20"`.
+6. **Latency is not stable.** Same code and machine: rerank20 took 3.2 s per query in Run 4, 4.7 s in Run 6 and 6.4 s in the
+   `text` run; dense took 38 ms vs 94 ms. Read latency as an order of magnitude (tens of ms vs several seconds), not as a
+   per-row number, until it is re-timed on an idle machine.
+7. Caution on small differences: when a gain comes from only 4-5 questions the percentile range can be narrower than the
+   truth, so the exact sign test is the safer check; hence "borderline" when they disagree.
+
+Breadcrumb ablation on the same set (`text` run; `hit@1 / hit@5 / full@5 / MRR`, no ranges yet because the `text`
+per-question file has not been compared):
+
+| Row | `text` | `(ctx)` |
+|---|---|---|
+| dense | 0.53 / 0.88 / 0.74 / 0.69 | 0.61 / 0.84 / 0.66 / 0.72 |
+| hybrid | 0.55 / 0.92 / 0.82 / 0.70 | 0.62 / 0.92 / 0.77 / 0.75 |
+| hybrid + rerank20 | 0.69 / 0.96 / 0.82 / 0.79 | **0.83 / 0.99 / 0.87 / 0.90** |
+| hybrid + rerank50 | 0.66 / 0.91 / 0.75 / 0.77 | 0.82 / 0.99 / 0.86 / 0.89 |
+| hybrid + scope + rerank20 | 0.79 / 0.99 / 0.84 / 0.87 | 0.83 / 0.97 / 0.83 / 0.89 |
+
+The Run 5 reading holds in the numbers: with the reranker and no scope, `(ctx)` is ahead by 14 points at hit@1 and 0.11 in
+MRR; with scope the gap closes. To put a range and a sign test on it:
+```
+python src/eval/compare_rows.py --perq results/perq_dev_v5_ctx.jsonl results/perq_dev_v5_ctx_text.jsonl \
+  --pairs "perq_dev_v5_ctx:clause(ctx)+hybrid+rerank20" "perq_dev_v5_ctx_text:clause+hybrid+rerank20"
+```
+**Decision (unchanged, now better supported):** `(ctx)` embeddings, hybrid retrieval, rerank with pool 20, no scope.
+
 ### Run 1 (earlier set): dense and hybrid on 30 dev questions, with BGE-M3
 
 Kept as a record. It used the first 45 questions only (30 with gold on dev), so it is **not comparable** to Run 3.
@@ -456,9 +532,68 @@ What it showed (to be re-tested on the larger set):
 - Remaining misses were a two-document comparison (q031) and a Hinglish question where "hospital" pulled in the AYUSH
   hospital definition (q042).
 
+## Error bars and paired comparison (`src/eval/compare_rows.py`)
+
+**The problem.** The tables give one number per row, e.g. hit@5 = 0.77. With 77 questions that number would move if we
+had asked 78 *different* questions of the same kind. How much? About +/-0.09 for a score near 0.8. So "0.85 vs 0.77" could
+be a real gain or luck, and the table alone cannot say.
+
+**Step 1: save the per-question scores.** `--per-question FILE` writes one line for every (row, question): the raw
+0/1 results (did this row get a gold chunk in the top 1 / 3 / 5 / 10, all gold chunks in the top 5 / 10) and the
+reciprocal rank. The table is just the average of these lines, so nothing new is measured; the detail that the
+average hides is kept. Example lines (shortened):
+```
+{"row": "clause+bm25",       "id": "q001", "hit@1": 0.0, "hit@5": 1.0, "full@5": 1.0, "mrr": 0.25, ...}
+{"row": "clause+bm25+scope", "id": "q001", "hit@1": 1.0, "hit@5": 1.0, "full@5": 1.0, "mrr": 1.0,  ...}
+```
+
+**Step 2: an error bar on each row (bootstrap).** Pretend the 77 questions are a sample of all questions people
+might ask. Redraw 77 questions *with replacement* from them (some appear twice, some not at all), recompute the score, and
+repeat 10,000 times. The middle 95% of those 10,000 scores is the interval. Fewer questions give a wider interval.
+
+**Why recompute the score if a question's score never changes?** It does not change, and nothing is re-run: Q1's 0/1
+result was saved once in the per-question file and is only looked up. What changes in each redraw is *which questions
+fill the 77 slots, and how many times*. One draw may contain a hard question three times and miss an easy one, the
+next the reverse, so the average moves. The spread of those 10,000 averages is the answer to "how much does the score
+depend on which questions we happened to have?". Tiny example, 5 questions scoring `[1, 1, 1, 0, 0]` (average 0.6):
+draw A picks Q1, Q2, Q3, Q3, Q1 -> `[1,1,1,1,1]` = 1.0; draw B picks Q4, Q5, Q4, Q1, Q5 -> `[0,0,0,1,0]` = 0.2; draw C
+picks Q2, Q4, Q1, Q3, Q5 -> 0.6. Real example from Run 6: reranked hit@5 is 76 of 77 (0.99); the one miss is q094. A
+draw leaves q094 out about 37% of the time (score 1.00), includes it once about 37% (0.99) and twice or more about 26% (0.97
+or lower), so the range comes out as 0.96-1.00. It simulates "a different set of questions from the same kind of
+source"; it does not add information, and it cannot correct a golden set that is itself skewed.
+
+**Step 3: compare two rows on the same questions (paired).** Two rows answered the *same* questions, so look at each
+question: both right, both wrong, only A right, only B right. Only the last two kinds say which row is better. Real
+example, BM25 against BM25 + scope on the 78 dev questions of the first version (not a model run; BM25 needs none):
+
+| | clause + BM25 | clause + BM25 + scope |
+|---|---|---|
+| hit@5 | 0.77 (95% range 0.68-0.86) | 0.85 (0.77-0.92) |
+
+The two ranges overlap, which looks like "can't tell". But question by question: scope got **6 questions right that plain
+BM25 got wrong, and plain BM25 got none right that scope got wrong** (the other 72 are ties). The difference is +0.077
+with range +0.026 to +0.141, which excludes 0, and an exact sign test on 6-vs-0 gives p = 0.031. Same for hit@1
+(10 vs 0, p = 0.002). So scope really helps BM25. Judging by overlapping error bars would have missed this; the paired
+view is more sensitive because it ignores the 72 questions that tell us nothing.
+
+The same logic cuts the other way: if one row wins 3 questions and loses 2, the paired range includes 0 and the honest
+reading is "no evidence of a difference", however the averages look.
+
+**How to run it** (after a harness run with `--per-question`):
+```
+python src/eval/compare_rows.py --perq results/perq_dev_v5_ctx.jsonl                       # every row with a 95% range
+python src/eval/compare_rows.py --perq results/perq_dev_v5_ctx.jsonl --baseline "clause(ctx)+hybrid"   # all rows vs hybrid
+python src/eval/compare_rows.py --perq results/perq_dev_v5_ctx.jsonl --where language=hinglish          # one slice
+python src/eval/compare_rows.py --perq results/perq_dev_v5_ctx.jsonl results/perq_dev_v5_text.jsonl \
+    --pairs "perq_dev_v5_ctx:clause(ctx)+hybrid+rerank20" "perq_dev_v5_text:clause+hybrid+rerank20"        # ctx vs text
+```
+Limits to remember: each comparison is its own test, so with many pairs a few will look significant by chance (treat an
+isolated win as a lead and read the question lines); intervals describe questions *like these*, not the real
+distribution of customer questions; and a paired test cannot repair a golden set that is skewed in what it asks.
+
 ## Caveats (read before quoting any number)
 
-- **Small sample.** 78 dev questions with gold; differences of one or two questions are noise. Slices (e.g. 8
+- **Small sample.** 77 dev questions with gold; differences of one or two questions are noise. Slices (e.g. 8
   comparison questions) are noisier still.
 - **What is asked drives the score.** See finding 2 above. Report per-author, per-type and one-vs-several-chunk slices.
 - **Fixed-chunk baseline is approximate.** It is cut from the clause chunks' cleaned text, not raw PDF text, so it
@@ -467,8 +602,8 @@ What it showed (to be re-tested on the larger set):
   `tok@5` and `full@5` are reported next to hit@k for this reason.
 - **BM25 tokenisation is English-only** (simple stop-list); Hinglish spelling variants are not normalised. That is a
   known gap, not a finding about BM25.
-- **Golden-set authorship.** 100 of 116 questions were drafted by AI models from the chunk text, then verified by the
-  project author; 16 were written by the author. Rows are tagged by author. The first 45 were reworded after I had seen
+- **Golden-set authorship.** 100 of 115 questions were drafted by AI models from the chunk text, then verified by the
+  project author; 15 were written by the author. Rows are tagged by author. The first 45 were reworded after I had seen
   BM25 results on them, for style only (checked: gold and answers unchanged, BM25 did not improve).
 - **Non-authoritative duplicates count as misses.** The Niva side-panel chunk `panel-p34-1` ("Free look is a 30 days
   period...") is a correct paraphrase for q003, but only the authoritative clause `6.1.1` is gold. Retrieving the
@@ -536,11 +671,12 @@ comparison row, an answer LLM and a different judge LLM with pinned model names.
 
 ```
 data/raw/sources.csv        source documents, UINs, URLs (PDFs not committed)
-data/eval/golden_set.*      116 verified questions (CSV for review, JSONL for code)
+data/eval/golden_set.*      115 verified questions (CSV for review, JSONL for code)
 data/eval/rewrite_review_q001_q045.csv  old vs new wording of the first 45 (for a quick read)
 data/eval/archive/          earlier versions of the golden set
 src/ingest/                 clause_splitter.py, layout.py, tables.py, peek_*.py (diagnostics)
 src/eval/retrieval_eval.py  retrieval ablation harness (BM25, dense, hybrid, scope, rerank)
+src/eval/compare_rows.py    confidence intervals and paired row-vs-row comparison from --per-question files
 tests/                      unit tests (ingestion + eval)
 results/                    ablation tables and per-question misses
 ```
@@ -555,9 +691,11 @@ python src/eval/retrieval_eval.py \
   --golden data/eval/golden_set.jsonl --split dev --verified-only \
   --retrievers bm25 dense hybrid --scope --rerank 20 50 \
   --embed-field embed_text --sets clause \
-  --out results/ablation_dev_v4.csv --misses results/misses_dev_v4.jsonl
+  --out results/ablation_dev_v5_ctx.csv --misses results/misses_dev_v5_ctx.jsonl \
+  --per-question results/perq_dev_v5_ctx.jsonl
+python src/eval/compare_rows.py --perq results/perq_dev_v5_ctx.jsonl --baseline "clause(ctx)+hybrid"
 ```
-Expect `retrieval_eval r6-2026-12-08 ...` as the first line of output. Use `--embed-field text` for the non-contextual clause rows. The first dense run downloads BGE-M3 (~2 GB) and caches
+Expect `retrieval_eval r7-2026-12-09 ...` as the first line of output. Use `--embed-field text` for the non-contextual clause rows. The first dense run downloads BGE-M3 (~2 GB) and caches
 document embeddings under `.cache/` (query embeddings are never cached, so latency numbers are honest). Run `pytest`
 for the unit tests.
 
@@ -576,23 +714,24 @@ or score is NaN/inf instead of printing a wrong table. If memory is still tight,
 embeds short questions at query time) or `--rerank-device cpu`, and quit memory-heavy apps first. Do not set
 `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0`: it removes the safety limit and can freeze the machine.
 
-**Check you are running the current file.** The first line of output must read `retrieval_eval r6-...`. An older copy
+**Check you are running the current file.** The first line of output must read `retrieval_eval r7-...`. An older copy
 of the script (no version line) lacks the memory fixes and will crash the same way.
 
 ## Next
 
-Done: Run 4 (`(ctx)`), Run 5 (`text`), misses read. Decision so far: `(ctx)`, pool 20, hybrid + rerank20; scope is
+Done: Runs 4-6, misses read, confidence intervals. Decision so far: `(ctx)`, pool 20, hybrid + rerank20; scope is
 optional once the reranker is on. Effort: S = under an hour, M = an evening, L = several evenings.
 
 **A. Housekeeping (S)**
-1. Sync the author's golden CSV (`wording_checked`, the four stray-script words) into `data/eval/`; decide on q116.
+1. Done: golden CSV synced (stray words fixed, `wording_checked`, q116 removed).
 2. Use a new `--out` / `--misses` name per run (Run 5 overwrote Run 4's CSV).
 3. Fix `data/raw/sources.csv` (Reassure 3.0 UIN `NBHHLIP27059V022627`, the CIS row UIN, three regulatory rows without
    URLs); commit code, tests, README and `.gitignore`.
 
 **B. Know how much to trust the numbers, without new questions (S-M)**
-4. Make the harness save one line per (row, question) instead of only misses, then compute **bootstrap confidence
-   intervals** and **paired comparisons** between rows. With 78 questions a score of 0.92 is only known to about
+4. **Built (re-run needed for dense/hybrid/rerank).** The harness now saves one line per (row, question)
+   (`--per-question`) and `compare_rows.py` computes **bootstrap confidence intervals** and **paired comparisons**
+   between rows; see "Error bars and paired comparison". With 78 questions a score of 0.92 is only known to about
    +/-0.06, but a paired test on the same questions is much tighter and answers "is rerank20 really better than
    hybrid?" properly. This replaces most of the need for more questions (see next section).
 5. Sensitivity rows for RRF `k0` (10 / 60 / 100) and pool size (10 / 20 / 30), to show results do not hinge on defaults.
@@ -617,7 +756,7 @@ optional once the reranker is on. Effort: S = under an hour, M = an evening, L =
 
 ### Getting more evaluation signal without writing more questions
 
-The golden set is 116 rows (106 with gold, split 78 dev / 28 test). Ways to get more out of it, from cheapest:
+The golden set is 115 rows (105 with gold, split 77 dev / 28 test). Ways to get more out of it, from cheapest:
 1. **Measure the uncertainty instead of shrinking it** (step 4 above). Costs no questions and no author time.
 2. **Synthetic questions from chunks, kept as a separate tier.** An LLM drafts questions from random chunks (including
    Hinglish and typo styles); a script checks each is answerable from its chunk. The author verifies only a random

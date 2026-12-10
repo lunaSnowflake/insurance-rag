@@ -45,7 +45,7 @@ WORD = re.compile(r"\w+", re.UNICODE)
 STOP = set("a an the of to in is are was be and or for on at by with as it its this that i my me do does can if "
            "what how which who when from under any".split())
 KS = (1, 3, 5, 10)
-VERSION = "r6-2026-12-08 (one-run phases: embed queries once, unload BGE-M3, then rerank; OOM auto-fallback)"
+VERSION = "r7-2026-12-09 (one-run phases, OOM auto-fallback, --per-question for confidence intervals)"
 
 
 def load_chunks(paths):
@@ -476,6 +476,23 @@ def pool_ceiling(retr, questions, n):
     return anyhit / max(1, total), full / max(1, total)
 
 
+def per_question_records(label, per):
+    """One flat record per (row, question): the raw 0/1 and rank scores that summarise() averages. These are what
+    src/eval/compare_rows.py needs to put confidence intervals on the averages and to compare two rows question by question."""
+    out = []
+    for r in per:
+        d = dict(row=label, id=r["id"], type=r["type"], language=r["language"], author=r["author"], ngold=r["ngold"])
+        for k in KS:
+            d[f"hit@{k}"] = r["hit"][k]
+        d["recall@5"] = r["rec"][5]
+        d["full@5"] = 1.0 if r["rec"][5] >= 1.0 else 0.0
+        d["full@10"] = 1.0 if r["rec"][10] >= 1.0 else 0.0
+        d["mrr"] = r["rr"]
+        d["top1"] = r["top1"]
+        out.append(d)
+    return out
+
+
 def summarise(per, label):
     def agg(rows):
         n = len(rows)
@@ -521,6 +538,8 @@ def main(argv=None):
     ap.add_argument("--verified-only", action="store_true", help="skip rows with verified_by_human false")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--misses", type=Path, help="write per-question misses (hit@5 = 0) of every row here")
+    ap.add_argument("--per-question", type=Path, dest="per_question",
+                    help="write one JSON line per (row, question) with every metric; input for src/eval/compare_rows.py")
     a = ap.parse_args(argv)
     print(f"retrieval_eval {VERSION}")
 
@@ -626,6 +645,12 @@ def main(argv=None):
                 if d:
                     w.writerow([label, sl, d["n"]] + [round(d[f"hit@{k}"], 3) for k in KS]
                                + [round(d["recall@5"], 3), round(d["full@5"], 3), round(d["full@10"], 3), round(d["mrr"], 3), round(d["avg_tok@5"]), round(d["ms"], 1)])
+    if a.per_question:
+        a.per_question.parent.mkdir(parents=True, exist_ok=True)
+        with open(a.per_question, "w") as f:
+            for label, per in pq.items():
+                for rec in per_question_records(label, per):
+                    f.write(json.dumps(rec) + "\n")
     if a.misses:
         with open(a.misses, "w") as f:
             for label, per in pq.items():
