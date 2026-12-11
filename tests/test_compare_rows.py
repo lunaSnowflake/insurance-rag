@@ -83,3 +83,16 @@ def test_per_question_records_roundtrip_matches_summary():
     summ = dict((sl, d) for _, sl, d in R.summarise(per, "row"))["all"]
     for m in ("hit@1", "hit@5", "full@5", "mrr", "recall@5"):
         assert np.mean([r[m] for r in recs]) == pytest.approx(summ[m])
+
+
+def test_vs_base_pairs_each_suffix_row_with_its_own_base(tmp_path, capsys):
+    f = tmp_path / "p.jsonl"
+    rows = []
+    for i in range(6):
+        rows += [_rec("x+hybrid", f"q{i}", 0), _rec("x+hybrid+rw", f"q{i}", 1), _rec("x+bm25", f"q{i}", 1),
+                 _rec("x+bm25+rw", f"q{i}", 1), _rec("x+bm25+rw+orig", f"q{i}", 1)]
+    _write(f, rows)
+    C.main(["--perq", str(f), "--vs-base", "+rw", "+rw+orig", "--resamples", "500"])
+    out = capsys.readouterr().out
+    assert "A = x+hybrid+rw\nB = x+hybrid" in out and "A = x+bm25+rw+orig\nB = x+bm25" in out
+    assert "A better" in out

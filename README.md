@@ -24,10 +24,10 @@ reranker, Hinglish handling). If a component does not move a number, it does not
 |---|---|
 | Layout-aware PDF ingestion (two structurally different insurers) | Done, 62 unit tests |
 | Golden set: 115 questions, human-verified, one consistent noisy Hinglish/typo style, trap questions | Done (v4); growing toward 150-200 |
-| Retrieval harness: BM25, dense (BGE-M3), hybrid (RRF), insurer filter, cross-encoder rerank, strict metrics, memory-safe one-run mode, per-question output + confidence intervals | Done, 20 unit tests (82 in total) |
+| Retrieval harness: BM25, dense (BGE-M3), hybrid (RRF), insurer filter, cross-encoder rerank, strict metrics, memory-safe one-run mode, per-question output + confidence intervals | Done, 34 unit tests (96 in total) |
 | BM25 / insurer-filter rows on the 115-question set | Done (below) |
 | Dense, hybrid, scope, rerank rows, with confidence intervals (dev) | Done (Run 6 below) |
-| Hinglish query rewrite | Next |
+| Hinglish query rewrite (gemini-3.5-flash-lite, dev) | Done: not added to the pipeline (Run 7 below) |
 | Generation with citations and abstention | Not started |
 | LLM-as-judge calibrated on hand labels | Not started |
 | FastAPI / Docker / caching / latency and cost | Not started |
@@ -480,8 +480,9 @@ What survives, and what does not:
    Scope also needs the user to name the insurer, which the reranker pipeline does not. **Scope is out of the default
    pipeline.**
 5. **Pool 20 vs 50:** rerank50 is never better than rerank20 (same direction, lower or equal on every metric) and costs
-   about 3x the time (16 s vs 4.7 s per query on MPS). The two were not compared pairwise yet: run
-   `--pairs "clause(ctx)+hybrid+rerank50" "clause(ctx)+hybrid+rerank20"`.
+   about 3x the time (16 s vs 4.7 s per query on MPS). Compared pairwise (rerank50 minus
+   rerank20, 77 questions): hit@5 is identical (0 questions differ), hit@1 differs on 1 question (rerank20 ahead), full@5 on
+   3 (1 vs 2), MRR -0.010 [-0.025, 0.000]. All unclear: there is no evidence that the bigger pool helps at all.
 6. **Latency is not stable.** Same code and machine: rerank20 took 3.2 s per query in Run 4, 4.7 s in Run 6 and 6.4 s in the
    `text` run; dense took 38 ms vs 94 ms. Read latency as an order of magnitude (tens of ms vs several seconds), not as a
    per-row number, until it is re-timed on an idle machine.
@@ -499,13 +500,60 @@ per-question file has not been compared):
 | hybrid + rerank50 | 0.66 / 0.91 / 0.75 / 0.77 | 0.82 / 0.99 / 0.86 / 0.89 |
 | hybrid + scope + rerank20 | 0.79 / 0.99 / 0.84 / 0.87 | 0.83 / 0.97 / 0.83 / 0.89 |
 
-The Run 5 reading holds in the numbers: with the reranker and no scope, `(ctx)` is ahead by 14 points at hit@1 and 0.11 in
-MRR; with scope the gap closes. To put a range and a sign test on it:
-```
-python src/eval/compare_rows.py --perq results/perq_dev_v5_ctx.jsonl results/perq_dev_v5_ctx_text.jsonl \
-  --pairs "perq_dev_v5_ctx:clause(ctx)+hybrid+rerank20" "perq_dev_v5_ctx_text:clause+hybrid+rerank20"
-```
-**Decision (unchanged, now better supported):** `(ctx)` embeddings, hybrid retrieval, rerank with pool 20, no scope.
+Paired test, `(ctx)` minus `text`, hybrid + rerank20, no scope (77 questions):
+
+| Metric | Difference | Questions only `(ctx)` / only `text` got right | Verdict |
+|---|---|---|---|
+| hit@1 | +0.143 [+0.065, +0.234] | 12 / 1 (p = 0.003) | clear |
+| hit@5 | +0.026 [-0.026, +0.078] | 3 / 1 (p = 0.625) | unclear |
+| full@5 | +0.052 [-0.026, +0.130] | 7 / 3 (p = 0.344) | unclear |
+| MRR | +0.111 [+0.060, +0.167] | | clear |
+
+So the breadcrumb is a real, measured gain for **ordering** (the right clause first) and has no measurable effect on
+whether it lands in the top 5. One more row to be honest about: `text` + scope + rerank20 reaches hit@5 0.99 [0.96-1.00]
+and hit@1 0.79 [0.70-0.88], not distinguishable from `(ctx)` without scope (0.99 / 0.83); that pair was not tested.
+`(ctx)` is kept because it does not depend on the question naming the insurer.
+
+**Decision (confirmed by the paired tests):** `(ctx)` embeddings, hybrid retrieval, rerank with pool 20, no scope.
+Notes: (1) "no scope" is about detecting the brand in the question text. A deployed product knows the user's policy, so
+filtering to that policy's document is available for free; its measured effect here is small (hybrid: 1 question), so
+it is a cleanliness and speed choice, not an accuracy claim. (2) These are dev-set numbers on 77 questions; the test
+split is untouched and the choice stays open to the Hinglish-rewrite and per-insurer-retrieval experiments.
+
+### Run 7: Hinglish query rewrite results (dev, 77 questions with gold, gemini-3.5-flash-lite, prompt `58ba0cc3`, run once)
+
+Each rewrite row is compared with its own base row (paired, 95% range, exact sign test; "a vs b" = questions the rewrite
+fixed vs questions it broke).
+
+| Base row | Variant | hit@1 change | hit@5 change | MRR change | Verdict |
+|---|---|---|---|---|---|
+| BM25 | +rw | not clear | +0.065 (8 vs 3, p=0.23) | not clear | unclear |
+| BM25 | +rw+orig | not clear | +0.078 (7 vs 1, p=0.07) | +0.065 [0.010, 0.122] | borderline |
+| dense | +rw / +rw+orig | not clear | +0.052 (7 vs 3 / 8 vs 4) | not clear | unclear |
+| hybrid | +rw | not clear | not clear | not clear | unclear |
+| hybrid | +rw+orig | +0.078 (8 vs 2, p=0.11) | not clear | +0.049 [0.005, 0.096] | borderline |
+| hybrid + rerank20 (the pipeline we use) | +rw | +0.026 (6 vs 4) | 1.00 vs 0.99 (1 vs 0, probably q094) | not clear | unclear |
+| hybrid + rerank20 | +rw+orig | -0.026 | not clear | not clear | unclear |
+
+Hinglish-only slice (42 questions): nothing is clear in any row.
+
+**Reading it (simple version).**
+- Almost every number moves in the good direction for BM25, dense and hybrid, by about 4 to 8 points. That fits H1/H2.
+- But with 77 questions that size of change is within noise: only two rows have a range that just clears 0 (lower ends
+  0.010 and 0.005), and the sign tests do not agree. We ran about 32 comparisons, so one or two such results are expected
+  by luck alone. They are leads, not findings.
+- In the pipeline we actually use (hybrid + rerank20) the rewrite changes nothing we can measure. That fits H3: the
+  reranker already reads Hinglish.
+- **Cost:** about 2.3 s extra per query on average (about 1.2 s for English questions, 3.3 s for Hinglish), on top of
+  7.9 s for rerank20 in the same session.
+- **Decision under the rule fixed beforehand:** the rewrite is **not** added to the default pipeline. The rule needs a clear
+  gain on the row that ships, and there is none. Only the first-stage rows show leads, and we do not ship those alone.
+- To confirm a real +5-point effect we would need roughly 150 to 200 questions. The prompt was used once and not edited, so
+  dev has not been used to tune it. If we ever re-test, it is a pre-registered secondary row (rerank20 with and without
+  rewrite) in the final test run, not a reason to touch the prompt now.
+- Rate limits: the rewrite script waits and retries on HTTP 429/5xx (using the server's `Retry-After` when sent, else 3, 6,
+  12, 24 s), pauses 1 s between calls, and saves each rewrite as it goes. If it still stops (for example the daily quota
+  is used up), run the same command again and it resumes. Progress bars (tqdm) show in a terminal and are skipped in logs.
 
 ### Run 1 (earlier set): dense and hybrid on 30 dev questions, with BGE-M3
 
@@ -531,6 +579,70 @@ What it showed (to be re-tested on the larger set):
   insurer and section. This is a hypothesis; the per-question misses files are the place to confirm it.
 - Remaining misses were a two-document comparison (q031) and a Hinglish question where "hospital" pulled in the AYUSH
   hospital definition (q042).
+
+## Experiment: Hinglish query rewrite (Run 7: result is "not shipped")
+
+**What it is.** Before retrieval, an LLM rewrites the customer's question as one plain English question: typos fixed,
+Hindi words translated, slang and abbreviations expanded, numbers and insurer/plan names kept exactly. The point is the
+failures we saw: BM25 only understands English words, and questions like "mera saga bhai qualified surgeon hai..." never
+use the policy's words ("immediate family", "Medical Practitioner").
+
+**How it fits in the pipeline.**
+```
+rewrite_queries.py  (once, saved to a file)          retrieval_eval.py --rewrites FILE  (as many times as needed)
+  for each question:                                   for each question, for each base row (bm25, dense, hybrid, hybrid+rerank20):
+    LLM sees ONLY the question text                      baseline row : search with the original question
+    -> one English line + time taken                     +rw          : search with the rewrite only
+    -> data/eval/rewrites/<name>.jsonl                   +rw+orig     : search with "original question + rewrite"
+       (first line records provider, model id,           (the reranker also reads whichever text was used;
+        prompt id, temperature)                           the rewrite's own time is added to ms/q)
+```
+Why save it: an LLM call is slow, costs quota and is not reproducible; a saved file makes every later run identical. Why two
+variants: replace can lose useful original tokens (a typo that is also a brand spelling, a number format); append keeps
+them.
+
+**Rules fixed before any result exists (so the test cannot be bent afterwards).**
+- The rewriter sees only the question text: never gold chunks, answers, splits or retrieval results.
+- The prompt is versioned (`PROMPT_ID`, a hash stored in the file). It contains no question from the golden set. If it
+  is edited after seeing dev results, that is a new version and a new row, and the dev set has then been used to pick the
+  prompt; that must be stated next to the number.
+- Dev only: `--split test` is refused unless `--allow-test` is passed, which is for the final run.
+- Same model id for dev and test. No default model id on purpose: the result is only meaningful with the exact model named.
+- **Hypotheses.** H1: BM25 gains most (English-only keyword search). H2: dense and hybrid gain a little (BGE-M3 already
+  reads Hinglish). H3: the reranker row gains little or nothing, except possibly at hit@1. Risk: rewrites that drift
+  (wrong translation) hurt specific questions.
+- **Decision rule.** A rewrite row ships only if, against its own base row (paired, 77 dev questions), at least one of
+  hit@1 / MRR / hit@5 is **clear** (range excludes 0 and sign test p < 0.05) and none of hit@1, hit@5, full@5, MRR is
+  clearly worse. Extra latency (one LLM call per question, stored per question in the file and added to ms/q) is reported
+  next to the gain; a gain under the noise level does not justify a second model call per query. The Hinglish slice
+  (`--where language=hinglish`, 42 questions) is read as supporting evidence only.
+
+**Run it** (needs a Gemini or Anthropic key; standard library only, no installs):
+```
+export GEMINI_API_KEY=...            # or ANTHROPIC_API_KEY=... with --provider anthropic
+# 1. look at the prompt, then eyeball 3 rewrites before paying for all of them
+python src/eval/rewrite_queries.py --golden data/eval/golden_set.jsonl --split dev --verified-only \
+  --provider gemini --model <exact model id> --out data/eval/rewrites/dev_trial.jsonl --limit 3
+# 2. all dev questions (84 calls; resumes if interrupted)
+python src/eval/rewrite_queries.py --golden data/eval/golden_set.jsonl --split dev --verified-only \
+  --provider gemini --model <exact model id> --out data/eval/rewrites/dev_gemini_v1.jsonl
+# 3. the ablation: baseline rows and rewrite rows in one run
+python src/eval/retrieval_eval.py \
+  --chunks data/processed/nb-reassure30-pw.chunks.jsonl data/processed/icici-chi-pw.chunks.jsonl \
+  --golden data/eval/golden_set.jsonl --split dev --verified-only \
+  --retrievers bm25 dense hybrid --rerank 20 --embed-field embed_text --sets clause \
+  --rewrites data/eval/rewrites/dev_gemini_v1.jsonl --rewrite-mode replace append \
+  --out results/ablation_dev_v6_rw.csv --misses results/misses_dev_v6_rw.jsonl \
+  --per-question results/perq_dev_v6_rw.jsonl
+# 4. every rewrite row against its own base row, with ranges and sign tests
+python src/eval/compare_rows.py --perq results/perq_dev_v6_rw.jsonl --vs-base +rw +rw+orig
+python src/eval/compare_rows.py --perq results/perq_dev_v6_rw.jsonl --vs-base +rw +rw+orig --where language=hinglish
+```
+Tested here: the prompt, response parsing, retries, resume, test-split refusal, model-change refusal, and the harness rows
+(end to end with an offline stand-in rewriter that returns the question unchanged, which reproduced the baseline numbers
+exactly). **Not tested here:** the live Gemini / Anthropic calls (no network from the build environment). If step 1
+errors or returns empty text, the message says which; some models spend the token limit on hidden "thinking" (try a
+non-thinking model).
 
 ## Error bars and paired comparison (`src/eval/compare_rows.py`)
 
@@ -677,6 +789,7 @@ data/eval/archive/          earlier versions of the golden set
 src/ingest/                 clause_splitter.py, layout.py, tables.py, peek_*.py (diagnostics)
 src/eval/retrieval_eval.py  retrieval ablation harness (BM25, dense, hybrid, scope, rerank)
 src/eval/compare_rows.py    confidence intervals and paired row-vs-row comparison from --per-question files
+src/eval/rewrite_queries.py LLM query rewrite (English/Hinglish -> plain English), saved to data/eval/rewrites/
 tests/                      unit tests (ingestion + eval)
 results/                    ablation tables and per-question misses
 ```
@@ -695,7 +808,7 @@ python src/eval/retrieval_eval.py \
   --per-question results/perq_dev_v5_ctx.jsonl
 python src/eval/compare_rows.py --perq results/perq_dev_v5_ctx.jsonl --baseline "clause(ctx)+hybrid"
 ```
-Expect `retrieval_eval r7-2026-12-09 ...` as the first line of output. Use `--embed-field text` for the non-contextual clause rows. The first dense run downloads BGE-M3 (~2 GB) and caches
+Expect `retrieval_eval r9-2026-12-11 ...` as the first line of output. Use `--embed-field text` for the non-contextual clause rows. The first dense run downloads BGE-M3 (~2 GB) and caches
 document embeddings under `.cache/` (query embeddings are never cached, so latency numbers are honest). Run `pytest`
 for the unit tests.
 
@@ -714,7 +827,7 @@ or score is NaN/inf instead of printing a wrong table. If memory is still tight,
 embeds short questions at query time) or `--rerank-device cpu`, and quit memory-heavy apps first. Do not set
 `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0`: it removes the safety limit and can freeze the machine.
 
-**Check you are running the current file.** The first line of output must read `retrieval_eval r7-...`. An older copy
+**Check you are running the current file.** The first line of output must read `retrieval_eval r8-...`. An older copy
 of the script (no version line) lacks the memory fixes and will crash the same way.
 
 ## Next
@@ -737,8 +850,8 @@ optional once the reranker is on. Effort: S = under an hour, M = an evening, L =
 5. Sensitivity rows for RRF `k0` (10 / 60 / 100) and pool size (10 / 20 / 30), to show results do not hinge on defaults.
 
 **C. Fix the failures we understand, with generic methods (M each)**
-6. **Hinglish query normalisation**: have an LLM rewrite the question into plain English before retrieval (one fixed
-   prompt, pinned model name). Not a hand-made word list built from the dev misses. One new row; judge it on the Hinglish
+6. **Hinglish query normalisation** (tested, not shipped; see "Experiment: Hinglish query rewrite"): an LLM rewrites
+   the question into plain English before retrieval (one fixed prompt, pinned model name). Not a hand-made word list built from the dev misses. One new row; judge it on the Hinglish
    slice and q094-type questions.
 7. **Per-insurer retrieval for multi-document questions**: take the top results from each insurer's document and merge,
    when the question names no insurer. Targets q094, q105 and the comparison slice.

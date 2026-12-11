@@ -44,8 +44,10 @@ TOK = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 WORD = re.compile(r"\w+", re.UNICODE)
 STOP = set("a an the of to in is are was be and or for on at by with as it its this that i my me do does can if "
            "what how which who when from under any".split())
+from _progress import progress  # noqa: E402  (optional tqdm bars; no-op without tqdm)
+
 KS = (1, 3, 5, 10)
-VERSION = "r7-2026-12-09 (one-run phases, OOM auto-fallback, --per-question for confidence intervals)"
+VERSION = "r9-2026-12-11 (one-run phases, OOM auto-fallback, --per-question, --rewrites, progress bars)"
 
 
 def load_chunks(paths):
@@ -185,7 +187,8 @@ class QueryCache:
 
     def precompute(self, queries):
         self.warm()
-        for q in dict.fromkeys(queries):
+        uniq = list(dict.fromkeys(queries))
+        for q in progress(uniq, desc="embedding questions", total=len(uniq), unit="q"):
             self.encode_query(q)
         _REPLAY["ms"] = 0.0
 
@@ -384,6 +387,27 @@ class RerankRetriever(Retriever):
         return RerankRetriever(self.base.restrict(doc), self.ce, self.pool, self.field)
 
 
+class RewriteRetriever(Retriever):
+    """Search with an LLM-rewritten version of the question (made ahead of time by rewrite_queries.py).
+    mode 'replace': the rewrite only. mode 'append': the original question followed by the rewrite. The wrapped
+    retriever (and, for rerank rows, the cross-encoder) sees this new text. The rewrite's own latency is added to ms/q."""
+
+    def __init__(self, base, mapping, mode):
+        super().__init__(base.units)
+        self.base, self.mapping, self.mode = base, mapping, mode
+
+    def rank(self, q, k):
+        if q not in self.mapping:
+            raise RuntimeError(f"no rewrite for question {q[:60]!r}: run rewrite_queries.py for this split first")
+        rw, ms = self.mapping[q]
+        _REPLAY["ms"] += ms
+        return self.base.rank(_rewritten(q, rw, self.mode), k)
+
+
+def _rewritten(q, rw, mode):
+    return rw if mode == "replace" else f"{q} {rw}"
+
+
 # Brand words that identify an insurer in a question. Keys are doc_id prefixes. Add one line per new insurer.
 INSURER_PATTERNS = {
     "nb-": re.compile(r"\b(niva|bupa|reassure)\b", re.I),
@@ -443,12 +467,11 @@ def score_question(ranked, gold):
     return hit, rec, (1.0 / first if first else 0.0)
 
 
-def evaluate(retr, questions):
+def evaluate(retr, questions, desc=None):
     per = []
-    for q in questions:
+    todo = [q for q in questions if q["gold_chunks"]]
+    for q in progress(todo, desc=desc or "questions", total=len(todo), unit="q"):
         gold = q["gold_chunks"]
-        if not gold:
-            continue
         _REPLAY["ms"] = 0.0
         t0 = time.perf_counter()
         ranked = retr.rank(q["question"], max(KS))
@@ -538,6 +561,9 @@ def main(argv=None):
     ap.add_argument("--verified-only", action="store_true", help="skip rows with verified_by_human false")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--misses", type=Path, help="write per-question misses (hit@5 = 0) of every row here")
+    ap.add_argument("--rewrites", type=Path, help="file from rewrite_queries.py: adds '+rw' rows that search with the rewritten question")
+    ap.add_argument("--rewrite-mode", nargs="+", default=["append"], choices=["replace", "append"],
+                    help="replace: rewrite only (row suffix +rw); append: original + rewrite (row suffix +rw+orig)")
     ap.add_argument("--per-question", type=Path, dest="per_question",
                     help="write one JSON line per (row, question) with every metric; input for src/eval/compare_rows.py")
     a = ap.parse_args(argv)
@@ -553,6 +579,17 @@ def main(argv=None):
     bad = [g for q in qs for g in q["gold_chunks"] if g not in known]
     if bad:
         raise SystemExit(f"gold ids not in chunk files: {bad}")
+
+    rewrites = None
+    if a.rewrites:
+        from rewrite_queries import load_rewrites
+        rmeta, rewrites = load_rewrites(a.rewrites)
+        missing = [q["id"] for q in qs if q["gold_chunks"] and q["question"] not in rewrites]
+        if missing:
+            raise SystemExit(f"{a.rewrites} has no rewrite for {len(missing)} questions of this split (e.g. {missing[:5]}); "
+                             "run rewrite_queries.py with the same --split / --verified-only")
+        print(f"rewrites: {rmeta.get('provider')} {rmeta.get('model')} prompt {rmeta.get('prompt_id')} "
+              f"({len(rewrites)} questions)")
 
     emb = HashEmbedder() if a.embedder == "hash" else Embedder(device=a.embed_device)
     ce = HashCrossEncoder() if a.reranker == "hash" else CrossEncoder(a.rerank_device, a.rerank_max_len, a.rerank_batch)
@@ -573,9 +610,13 @@ def main(argv=None):
         tag = "(ctx)" if field == "embed_text" else ""
         base = [(r, {"bm25": bm, "dense": de, "hybrid": hy}[r], False) for r in a.retrievers]
         base += [(f"hybrid+rerank{n}", RerankRetriever(hy, ce, n, f), True) for n in a.rerank]
+        if rewrites is not None:
+            suffix = {"replace": "+rw", "append": "+rw+orig"}
+            base += [(lab + suffix[m], RewriteRetriever(r, rewrites, m), nce)
+                     for m in dict.fromkeys(a.rewrite_mode) for lab, r, nce in list(base) if "+rw" not in lab]
         if a.scope:
             base += [(lab.replace("hybrid+", "hybrid+scope+") if lab.startswith("hybrid+") else lab + "+scope",
-                      ScopedRetriever(r), nce) for lab, r, nce in list(base)]
+                      ScopedRetriever(r), nce) for lab, r, nce in list(base) if "+rw" not in lab]
         variants += [(f"{name}{tag}+{lab}", r, nce, len(units)) for lab, r, nce in base]
 
     # ---- Phase 1: embed every question once (plus the brand-stripped versions that +scope will ask for)
@@ -586,6 +627,8 @@ def main(argv=None):
             if not q["gold_chunks"]:
                 continue
             texts.append(q["question"])
+            if rewrites is not None:
+                texts += [_rewritten(q["question"], rewrites[q["question"]][0], m) for m in a.rewrite_mode]
             hit = detect_docs(q["question"], docs)
             if a.scope and len(hit) == 1:
                 texts.append(strip_brand(q["question"], hit[0]))
@@ -596,7 +639,7 @@ def main(argv=None):
     pq, first = {}, variants[0][0]
 
     def run(label, r, n_chunks):
-        pq[label] = evaluate(r, qs)
+        pq[label] = evaluate(r, qs, desc=label)
         mem = gpu_mem_gib()
         print(f"{label}: {n_chunks} chunks" + (f"   [gpu {mem:.1f} GiB]" if mem is not None else ""))
 
