@@ -860,6 +860,64 @@ What it shows (simple version):
   states the same 15 days. The citation is valid, the label just names another chunk. Whether the *answer* is complete
   and correct is for the judge (next step), not this metric.
 
+### Updated Run 8 numbers (after redoing the cut-off replies; same prompt `72a9695b`, same model)
+
+| | retrieved top-5 | gold chunks |
+|---|---|---|
+| replies not valid JSON | 0 of 84 | 0 of 84 |
+| cited at least one gold chunk | 0.99 | 1.00 |
+| cited all gold chunks | 0.75 | 0.83 |
+| abstained on trap / false abstains | 7 of 7 / 2 of 77 | 7 of 7 / 2 of 77 |
+
+(The earlier 0.89 was an undercount caused by cut-off replies. One reply, q100, stopped early for a reason other than the
+token limit; the script now saves the provider's stop reason and re-asks when a reply is not valid JSON, up to 2 extra times.)
+
+## Judge: is the answer actually right? (built; labels pending)
+
+Automatic checks say whether the model cited the right chunk, not whether the answer is correct. A second LLM (the judge)
+grades each answer, but we only trust it after it agrees with a human.
+
+```
+make_label_sheet.py  ->  30 answers in a CSV  ->  YOU fill human_correct / human_faithful
+judge_answers.py --labels  ->  judge grades the same 30  ->  agreement with you  ->  accept or reject the judge
+judge_answers.py (no --labels) -> grade all answered questions
+```
+
+**How to label (rules for you).** For each row read the question, the reference answer, the model's answer and the cited excerpts.
+- `human_correct`: `correct` = same key facts as the reference (numbers, days, amounts, conditions, yes/no), nothing contradicting it;
+  `partial` = some key facts but an important part is missing or one significant detail is wrong; `wrong` = contradicts, misses the key
+  fact, or answers another question.
+- `human_faithful`: `yes` only if every claim in the answer is supported by the cited excerpts shown in the sheet (your own knowledge
+  of insurance does not count); otherwise `no`. Put anything odd in `notes`.
+- Label what is written, not what you think the model meant. Do not open the judge's output before you finish.
+
+**What is and is not judged.** Answered questions with a gold chunk: the judge. Abstaining on an answerable question counts as wrong and
+abstaining on a trap question as right, both by code. Answering a trap question counts as wrong, by code.
+
+| Decision | Chosen | Not chosen | Why |
+|---|---|---|---|
+| Who grades | A different model from the answerer, ideally another vendor | The same model | A model tends to favour its own style and mistakes; independence is cheap here |
+| Scale | correct / partial / wrong, plus a separate yes/no for faithfulness | One 1-10 score | Coarse labels are easier to agree on and to explain; faithfulness is a different failure (invented claims) from correctness (missing facts) |
+| What the judge sees | Question, reference answer, answer, the CITED excerpts only | All five retrieved excerpts | Faithfulness is "supported by what it cites"; a claim backed only by an uncited excerpt is a citation error worth catching |
+| Trust | Calibrate on 30 hand labels first, with a pass rule fixed beforehand | Use the judge because it sounds sensible | Without a human check the judge could be consistently wrong and we would never know |
+
+**Rule fixed before any label existed:** use the judge on the full set only if exact agreement on `correct` is at least 0.80, on
+`faithful` at least 0.85, and the judge is not more lenient than you on net by more than 3 answers. The agreement range (Wilson 95%)
+is printed; with 30 labels it is wide, so it is evidence and not proof. If it fails, the judge prompt is changed as a new version
+and re-checked on fresh labels, because these 30 will then have been used to tune it.
+
+```
+python src/rag/make_label_sheet.py --answers data/eval/answers/dev_v1_retrieved.jsonl --contexts data/eval/contexts/dev_top5.jsonl \
+  --golden data/eval/golden_set.jsonl --n 30 --out data/eval/labels/dev_v1_to_label.csv
+# fill in the CSV, then:
+export ANTHROPIC_API_KEY=...     # or GEMINI_API_KEY with a different Gemini model than the answerer
+python src/rag/judge_answers.py --answers data/eval/answers/dev_v1_retrieved.jsonl --contexts data/eval/contexts/dev_top5.jsonl \
+  --golden data/eval/golden_set.jsonl --provider anthropic --model <judge model id> \
+  --labels data/eval/labels/dev_v1_to_label.csv --out data/eval/judge/dev_v1_retrieved_calib.jsonl
+```
+Tested here: selection (deterministic, stratified, never overwrites your sheet), judge prompt and parser, agreement maths
+(kappa, ranges, the pass rule), refusal when judge = answerer, resume. Not tested here: live judge calls.
+
 ## Tool choices: what we use, what we do not, and why
 
 **Why plain Python and not LangChain / LlamaIndex.** What a framework gives you: provider adapters, prompt templates,
@@ -905,6 +963,8 @@ src/eval/compare_rows.py    confidence intervals and paired row-vs-row compariso
 src/eval/rewrite_queries.py LLM query rewrite (English/Hinglish -> plain English), saved to data/eval/rewrites/
 src/rag/build_contexts.py   runs the chosen retrieval pipeline once, saves the top-5 chunks per question (incl. trap questions)
 src/rag/generate_answers.py answer + citations + abstention from the saved contexts, with deterministic checks
+src/rag/make_label_sheet.py 30 answers to label by hand (CSV)
+src/rag/judge_answers.py    LLM judge, calibrated against the hand labels
 tests/                      unit tests (ingestion + eval)
 results/                    ablation tables and per-question misses
 ```
