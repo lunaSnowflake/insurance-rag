@@ -24,10 +24,11 @@ reranker, Hinglish handling). If a component does not move a number, it does not
 |---|---|
 | Layout-aware PDF ingestion (two structurally different insurers) | Done, 62 unit tests |
 | Golden set: 115 questions, human-verified, one consistent noisy Hinglish/typo style, trap questions | Done (v4); growing toward 150-200 |
-| Retrieval harness: BM25, dense (BGE-M3), hybrid (RRF), insurer filter, cross-encoder rerank, strict metrics, memory-safe one-run mode, per-question output + confidence intervals | Done, 34 unit tests (96 in total) |
+| Retrieval harness: BM25, dense (BGE-M3), hybrid (RRF), insurer filter, cross-encoder rerank, strict metrics, memory-safe one-run mode, per-question output + confidence intervals | Done, 34 unit tests (111 in total) |
 | BM25 / insurer-filter rows on the 115-question set | Done (below) |
 | Dense, hybrid, scope, rerank rows, with confidence intervals (dev) | Done (Run 6 below) |
 | Hinglish query rewrite (gemini-3.5-flash-lite, dev) | Done: not added to the pipeline (Run 7 below) |
+| Answer generation with citations and abstention | Built and run once on dev (Run 8; cut-off replies being redone) |
 | Generation with citations and abstention | Not started |
 | LLM-as-judge calibrated on hand labels | Not started |
 | FastAPI / Docker / caching / latency and cost | Not started |
@@ -771,13 +772,125 @@ Patterns: (1) keyword search is fooled by short chunks that repeat the brand; (2
 neighbouring clauses on the same topic; (3) the reranker fixes most of both because it reads question and clause
 together; (4) what remains needs either rewriting the question or retrieving per insurer.
 
+## Step 2: answer generation with citations and abstention (v1 run, see Run 8)
+
+**What it is.** The retrieval pipeline (Run 6 decision) hands the top 5 chunks to an LLM, which must answer only from them,
+cite the excerpt numbers it used, and abstain when the policy text does not contain the answer. The 10 trap questions
+(claim settlement ratio, hospital lists, "which insurer is best") exist to test exactly this.
+
+```
+build_contexts.py (needs the two models; run once)        generate_answers.py (only API calls; re-runnable)
+ question -> BM25 + BGE-M3 -> RRF -> rerank20 -> top 5      for each saved question:
+ saved with the gold chunks (for the oracle row)             prompt = rules + numbered excerpts [1]..[5] + question
+ -> data/eval/contexts/<name>.jsonl                          LLM -> {"abstain": bool, "answer": "... [2]", "citations": [2]}
+                                                             code checks the citations, saves reply + checks
+```
+
+**Design choices, each with the alternative we did not take.**
+
+| Decision | Chosen | Not chosen | Why |
+|---|---|---|---|
+| Citation style | Excerpts numbered 1..5, the model cites `[n]`; code maps back to chunk ids | The model writes chunk ids like `nb-reassure30-pw:2.1.15` | Long ids get mis-copied; a number outside 1..5 is trivially detectable as invented |
+| Reply format | One JSON object (`abstain`, `answer`, `citations`), parsed defensively, failures counted not hidden | Free text with a regex for "I don't know" | Abstention must be a field we can count, not a phrase we have to guess |
+| Answer language | Same as the question (English, or simple Hinglish in Roman letters) | Always English | The product is a Hinglish assistant. Cost: judging Hinglish answers is harder (judge step) |
+| Abstention | Model decides, prompt lists what a policy wording never contains | A retrieval-score threshold ("abstain if top score < t") | A threshold needs tuning on dev and the reranker score is not calibrated across questions; kept as a later comparison row |
+| Contexts | Saved to a file, generation reads the file | Retrieve and generate in one process | Prompt variants are compared on identical inputs; the two big models never share memory with API calls |
+| Provider code | Standard library (`urllib`), shared retry/backoff with the rewriter | Official SDKs (`google-genai`, `anthropic`) | No installs possible in the build environment; SDKs are the better choice in a deployed service (streaming, typed errors) |
+
+**Two conditions, run side by side.** `--context retrieved` is the real product. `--context gold` gives the model the
+human-marked gold chunks (trap questions still get retrieved chunks): an upper bound. If `gold` is good and `retrieved`
+is worse, retrieval is the bottleneck; if both are bad, the prompt or model is.
+
+**What is scored without a judge (deterministic):** abstain rate on trap questions (want 1.00); false-abstain rate on
+answerable questions, split by whether the gold chunk was shown (want 0.00); replies that were not valid JSON; answers with
+no citation; invented citation numbers; whether the cited excerpts include the gold chunk (and all gold chunks, for
+multi-clause questions). **Not scored yet:** whether the answer text is right and faithful; that needs the calibrated judge
+(next step). Until then `--show 10 --golden ...` prints answers beside the reference answers to read by eye.
+
+**Fairness rules** (same as the rewrite experiment): prompt versioned (`PROMPT_ID`) and written before any answer was seen;
+it contains no golden-set question; the model sees no gold ids, reference answers or question types; temperature 0; no
+default model; dev only; if the prompt is edited after seeing dev answers, that is a new version and is reported as such.
+**Hypotheses, fixed first:** H1 `gold` context beats `retrieved` on correct citations; H2 false abstention is the main
+failure of a careful prompt (the model says "not in the policy" when the clause is there, e.g. answers needing two
+clauses); H3 trap questions are abstained on at least 9 of 10 (dev has fewer; the count is printed). Multi-insurer
+comparison questions (11) are expected to be the weakest, because top-5 often holds only one insurer.
+
+**Run it:**
+```
+python src/rag/build_contexts.py --chunks data/processed/nb-reassure30-pw.chunks.jsonl data/processed/icici-chi-pw.chunks.jsonl \
+  --golden data/eval/golden_set.jsonl --split dev --verified-only --out data/eval/contexts/dev_top5.jsonl
+export GEMINI_API_KEY=...
+python src/rag/generate_answers.py --contexts data/eval/contexts/dev_top5.jsonl --provider gemini --model <exact id> \
+  --context retrieved --out data/eval/answers/dev_v1_retrieved.jsonl --show 10 --golden data/eval/golden_set.jsonl
+python src/rag/generate_answers.py --contexts data/eval/contexts/dev_top5.jsonl --provider gemini --model <same id> \
+  --context gold --out data/eval/answers/dev_v1_gold.jsonl
+```
+Tested here: prompt contents, reply parsing (fenced JSON, extra text, invented/odd citations, non-JSON), scoring logic,
+resume, refusals, the context builder end to end with test doubles. **Not tested here:** live Gemini/Anthropic calls, and
+the real BGE-M3 / reranker inside `build_contexts.py` (same classes as the harness, but not run in this build environment).
+
+### Run 8: answer generation v1 (dev, 84 questions: 77 answerable, 7 trap; `gemini-3.5-flash-lite`, prompt `72a9695b`)
+
+Run with the smaller model because `gemini-3.6-flash` hit the rate limit; numbers describe this model only.
+
+| | retrieved top-5 | gold chunks |
+|---|---|---|
+| abstained on trap questions (want 1.00) | 7 of 7 | 7 of 7 |
+| abstained on answerable questions (want 0.00) | 2 of 77 | 2 of 77 |
+| replies cut off (not valid JSON) | 7 of 84 | 8 of 84 |
+| cited at least one gold chunk | 0.89 | 0.89 |
+| cited all gold chunks | 0.69 | 0.72 |
+| gold chunk was in the context | 0.99 | 1.00 |
+
+What it shows (simple version):
+- **Cut-off replies were a code problem, not a prompt problem.** All 7 stopped mid-JSON (one at `{"abst`). The output limit
+  of 2048 tokens includes the model's hidden "thinking" tokens, so long Hinglish answers ran out of room. Fixed in code: limit
+  8192, and a reply that hits the limit is now an error (never scored as an answer). `--retry-failed` redoes only those
+  questions with the same model, prompt and contexts. The prompt did not change (`PROMPT_ID` is the same). The citation
+  numbers above are understated until the cut-off replies are redone, because a cut-off reply counts as "no citation".
+- **Retrieval is not what limits generation right now.** Gold chunks instead of retrieved ones changes almost nothing
+  (hypothesis H1, that gold would be clearly better, is not supported).
+- **Trap questions: 7 of 7**, but with only 7 the true rate could still be about 0.6. Not "solved".
+- **Real failures, both with the right chunk in front of the model:** q014 (BMI exclusion: the clause is written as an
+  exclusion with conditions, the model said "not in the policy") and q097 (a three-part comparison, same). Both are
+  over-cautious abstentions by a small model. Whether a bigger model fixes them is a model comparison, not a prompt edit.
+- **q094** (abstained) is a retrieval miss: the gold chunk was not shown.
+- **"Cited all gold chunks" is a harsh metric.** Most misses are multi-clause questions where the model cited one of
+  two or three chunks, often sibling pieces of one clause (`#1`, `#2`), and q001 cited a different clause (6.1.17) that
+  states the same 15 days. The citation is valid, the label just names another chunk. Whether the *answer* is complete
+  and correct is for the judge (next step), not this metric.
+
+## Tool choices: what we use, what we do not, and why
+
+**Why plain Python and not LangChain / LlamaIndex.** What a framework gives you: provider adapters, prompt templates,
+retriever and chain interfaces, output parsers, connectors to many vector stores and file types, and tracing. What we would
+build anyway: one HTTP call per provider (about 15 lines each), one prompt string, one JSON parser. What the framework would
+add: layers between us and the exact text sent to the model, which this project needs to control, version and replay.
+
+| | Plain Python (chosen) | LangChain | LlamaIndex | Haystack |
+|---|---|---|---|---|
+| Main strength | Total control, every line explainable | Largest ecosystem of connectors, agents, tracing (LangSmith) | Strong ingestion/index abstractions for documents | Clean pipeline objects, production-minded |
+| Fit to our retrieval | Our BM25, RRF, phased GPU memory, per-question timing and caching are custom; they plug in as-is | We would write adapters wrapping our custom retrievers, then call them through its interface | Same: its indexes would replace parts we already evaluated row by row | Same |
+| Control of the prompt text | Exact, hashed (`PROMPT_ID`), saved with every run | Templates and message objects sit between you and the final string | Same | Same |
+| API churn | Ours | High (package splits and renamed classes are common) | Medium | Lower |
+| Cost for us | We write ~100 lines of glue | Learn its objects, debug through them | Same | Same |
+| Right when | The point is to measure and understand each component | Fast prototype, many data sources, agents with tools | Quick RAG over a pile of documents | A team wants a maintained pipeline framework |
+
+Honest limit of this choice: in many companies the framework is what you inherit, so being able to read LangChain code
+matters for interviews. We choose plain Python because every component here must be justified by an ablation row, which
+needs full control over inputs; we are not claiming frameworks are bad. If the project later needs agents or many connectors,
+revisit.
+
+**Rule for the rest of the project:** every new tool, framework or architecture gets this kind of comparison here before
+we adopt it: the options, what each is good at, and why we pick one.
+
 ## Stack
 
 Python, PyMuPDF (layout + tables), a small pure-Python BM25 (no external search dependency), BGE-M3 via
 sentence-transformers (dense embeddings, cosine), reciprocal rank fusion (k0 = 60, depth 50), `bge-reranker-v2-m3`
 cross-encoder.
-Planned: Postgres + pgvector, FastAPI, plain Python rather than LangChain/LlamaIndex, Gemini embeddings as a
-comparison row, an answer LLM and a different judge LLM with pinned model names.
+Planned: Postgres + pgvector, FastAPI, Gemini embeddings as a comparison row, a different judge LLM with pinned model
+names. Why plain Python and not a framework: see "Tool choices" below.
 
 ## Repo layout
 
@@ -790,6 +903,8 @@ src/ingest/                 clause_splitter.py, layout.py, tables.py, peek_*.py 
 src/eval/retrieval_eval.py  retrieval ablation harness (BM25, dense, hybrid, scope, rerank)
 src/eval/compare_rows.py    confidence intervals and paired row-vs-row comparison from --per-question files
 src/eval/rewrite_queries.py LLM query rewrite (English/Hinglish -> plain English), saved to data/eval/rewrites/
+src/rag/build_contexts.py   runs the chosen retrieval pipeline once, saves the top-5 chunks per question (incl. trap questions)
+src/rag/generate_answers.py answer + citations + abstention from the saved contexts, with deterministic checks
 tests/                      unit tests (ingestion + eval)
 results/                    ablation tables and per-question misses
 ```
