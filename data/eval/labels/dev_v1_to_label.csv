@@ -1,0 +1,344 @@
+id,type,language,question,reference_answer,model_answer,cited_excerpts,human_correct,human_faithful,notes
+q002,definition,hinglish,niva bupa me kisi bimari ko 'pehle se chali aa rahi' (pre-existing) manne ke liye wo kitne mahine pehle tak ka history dekhte hain??,36 months before the first policy / continuous coverage start.,"Niva Bupa ReAssure 3.0 ke anusar Pre-existing Disease wo condition, ailment, injury ya disease hai jo policy ke commencement se not more than 36 months prior tak physician dwara diagnose ki gayi ho ya jiske liye physician se medical advice ya treatment recommend ya receive ki gayi ho [3].","[nb-reassure30-pw:2.1.33] 2.1.33 Pre-existing Disease
+2.1.33 Pre-existing Disease means any condition, ailment, injury or disease
+(a) That is/are diagnosed by a physician not more than 36 months prior to the date of commencement of the policy issued by the insurer, or
+(b) For which medical advice or treatment was recommended by, or received from, a physician, not more than 36 months prior to the date of commencement of the policy.",correct,yes,
+q003,lookup,en,bought niva bupa policy last week bt changed my mind.. how many days do i have to return it and cancel for refund??,Free look period of 30 days.,You have a Free Look Period of thirty days from the date of receipt of the policy document to review the terms and conditions and return the policy for cancellation [3].,"[nb-reassure30-pw:6.1.1] 6.1.1 Free Look Period
+6.1.1 Free Look Period
+The Free Look Period shall be applicable on individual health insurance policies and not on renewals. The insured person shall be allowed free look period of thirty days from date of receipt of the policy document to review the terms and conditions of the policy. If he/she is not satisfied with any of the terms and conditions, he/she has the option to cancel his/her policy. In the event the policyholder disagrees to any of the policy terms or conditions, or otherwise and has not made any claim, he/she shall have the option to return the policy to the insurer for cancellation, stating the reasons for the same. Irrespective of the reasons mentioned, the policyholder shall be entitled to a refund of the premium paid subject only to a deduction of a proportionate risk premium for the period of cover and the expenses, if any, incurred by the insurer on medical examination of the proposer and stamp duty charges.",correct,yes,
+q007,definition,hinglish,"chote shehar ke nursing home me admit hu, niva bupa usko kab 'hospital' manta hai? minimum kitne beds hone chahiye??","At least 10 inpatient beds where population is under 10 lakh, otherwise 15 beds.","Niva Bupa ReAssure 3.0 ke anusar, 10,00,000 se kam population wale towns me hospital hone ke liye kam se kam 10 Inpatient beds hone chahiye [1].","[nb-reassure30-pw:2.1.16] 2.1.16 Hospital
+2.1.16 Hospital means any institution established for Inpatient Care and Day Care Treatment of Illness and
+/ or Injuries and which has been registered as a Hospital with the local authorities under the Clinical Establishments (Registration and Regulation) Act, 2010 or under the enactments specified under the Schedule of Section 56(1) of the said Act OR complies with all minimum criteria as under:
+(a) has Qualified Nursing staff under its employment round the clock;
+(b) has at least 10 Inpatient beds in towns having a population of less than 10,00,000 and at least 15 Inpatient beds in all other places;
+(c) has qualified Medical Practitioner(s) in charge round the clock;
+(d) has a fully equipped operation theatre of its own where Surgical Procedures are carried out;
+(e) maintains daily records of patients and makes these accessible to the Insurance company’s authorized personnel.",correct,yes,
+q009,cross_clause,en,my agent said i can take both co-payment and aggregate deductible together in niva bupa to cut premium more.. is that allowed??,"No, they cannot be opted together.","No, Co-Payment and Annual Aggregate Deductible cannot be opted together [1], [2].","[nb-reassure30-pw:4.18] 4.18 Annual Aggregate Deductible
+4.18 Annual Aggregate Deductible
+This is an aggregate amount in a year that is incurred by you on Expenses in reaching a Hospital, Expenses during Hospitalization, Expenses before and after hospitalization, Home Care / Domiciliary Treatment, Organ Donor, which we will NOT pay. Once the total expense exceeds this amount, balance we will pay.
+Note: • Deductible amount borne by you should also be payable as per policy terms and conditions. • Deductible will NOT apply to Annual Health Check-up, Live Healthy, Second Medical Opinion, Shared Accommodation Cash, e-consultation, Personal Accident, Hospital Daily Cash benefits. • Co-Payment & Annual Aggregate Deductible cannot be opted together.
+
+[nb-reassure30-pw:4.19] 4.19 Co-Payment
+4.19 Co-Payment:
+It is the percentage of admissible claim amount You would have to bear for every claim, Rest we will pay.
+Note: Co-payment will NOT apply to Annual Health Check-up, Live Healthy, Second Medical Opinion, Shared Accommodation Cash, e-consultation, Personal Accident, Hospital Daily Cash benefits Co-Payment & Annual Aggregate Deductible cannot be opted together",correct,yes,
+q010,lookup,en,got admitted for observation and doctor discharged me after just 1.5 hrs.. will niva bupa still pay the hospital bill??,Hospitalization must be at least 2 hours (verify exceptions in clause).,"We will NOT pay, even if you were hospitalized, if there was no treatment and only investigations were done [2]. Furthermore, admission requires being admitted for 2 hours or more (minimum 24 hours for AYUSH treatment in a AYUSH Hospital) [2].","[nb-reassure30-pw:4.2.1] 4.2.1 We will pay the expenses incurred by you on treatment (Naturally this excludes expenses not linked
+4.2.1 We will pay the expenses incurred by you on treatment (Naturally this excludes expenses not linked
+to treatment like food, beverage, toiletries and cosmetics). Basis the plan you choose; the hospital room (like single private room, general ward, twin sharing) you are eligible for will get fixed. Choose the option that matches your lifestyle, pocket and comfort needs. • Admitted for 2 hours or more (minimum 24 hours for AYUSH treatment in a AYUSH Hospital)
+Note: • Cataract: Classic & Select Variant covers only Mono-focal Lens. • We will NOT pay, even if you were hospitalized, if there was no treatment and only investigations were done. Examples: MRI, CT Scan, Endoscopy, Colonoscopy etc. • We will NOT pay for Automation machine for peritoneal dialysis • If you choose a room outside your plan’s category, the Copayment (as per Annexure V) will apply on the entire claim.",correct,yes,
+q021,lookup,en,dad is taking treatment at home bcoz no hospital bed.. for icici lombard domiciliary claim how many days minimum must it continue??,At least 3 days.,"For an ICICI Lombard domiciliary hospitalization claim, the domiciliary hospitalization must continue for at least 3 consecutive days [1].","[icici-chi-pw:d.11] d.11 Domiciliary Hospitalization
+d.11 Domiciliary Hospitalization
+We will cover the Medical Expenses incurred in respect of the Domiciliary Hospitalization of the Insured Person during the Policy Period provided that:
+  (i) The Domiciliary Hospitalization continues for at least 3 consecutive days in which case we will make payment under this Cover in respect of Medical Expenses incurred from the first day of Domiciliary Hospitalization.",correct,yes,
+q027,table,en,i live in bangalore (zone b) but got surgery in delhi (zone a).. does icici lombard cut any zone copayment??,"Yes, 8% zone-based co-payment.","Yes, if you live in Zone B (Bangalore) and take treatment in Zone A, an additional zone based co-payment of 8% will be levied on each and every claim [1, 2].","[icici-chi-pw:table-p24-3] f.ii Table (Zone, State/District, Treatment taken in Zone, Zone based co-payment)
+Table (Zone, State/District, Treatment taken in Zone, Zone based co-payment)
+Zone: Zone A
+State/District: Delhi, Mumbai (including Thane district, Navi Mumbai) , Haryana (excl. Faridabad, Jhajjar, Jind, Nuh, Panipat, Rewari, Mewat, Palwal), Daman & Diu, Dadra Nagar, Ahmedabad, Surat, Noida City, Ghaziabad district, Hapur district, Meerut district, Muzaffarnagar district, Shamali district
+Treatment taken in Zone: Zone A
+Zone based co-payment: Nil
+Treatment taken in Zone: Zone B
+Zone based co-payment: Nil
+Treatment taken in Zone: Zone C
+Zone based co-payment: Nil
+Treatment taken in Zone: Zone D
+Zone based co-payment: Nil
+Zone: Zone B
+State/District: Pune, Kolkata, Telangana (Incl. Hyderabad), Madhya Pradesh, Goa, Gujarat (excl. Ahmedabad and Surat), Bangalore, Chennai, Andhra Pradesh, Chattisgarh, Pondicherry, Uttarakand
+Treatment taken in Zone: Zone A
+Zone based co-payment: 8%
+Treatment taken in Zone: Zone B
+Zone based co-payment: Nil
+Treatment taken in Zone: Zone C
+Zone based co-payment: Nil
+Treatment taken in Zone: Zone D
+Zone based co-payment: 8%
+
+[icici-chi-pw:f.ii] f.ii Specific Terms and Clauses (Terms and clauses other than those mentioned above under f.(i) above)
+f.ii Specific Terms and Clauses (Terms and clauses other than those mentioned above under f.(i) above)
+(17) Zone based premium For the purpose of policy issuance, the premium will be computed basis the zone chosen by Insured Person in the proposal form. The premium that would be applicable zone wise and the areas defined in each zone are as under Additional zone based Co-Payment as per table below would be levied on each and every claim (over and above any other co-payment as applicable in the policy) in case medically necessary treatment has been taken in a zone higher (Zone D being the highest followed by Zone A, followed by Zone B and Zone C being the lowest) than the zone for which premium has been paid on issuance of the policy. There will be No zone based co-payment for Zone A and for Zone D i.e. Insured Persons(s) who have opted for Zone A or Zone D can take treatment anywhere in India without any additional zone based co-payment
+(18) Records to be Maintained",correct,yes,
+q030,comparison,hinglish,"pre-existing bimari ka waiting period kisme kam hai, niva bupa ya icici lombard? dono compare karke batao",Niva 36 months; ICICI 24 months.,"ICICI Lombard Complete Health Insurance mein Pre-existing Diseases ka waiting period 24 mahine hai [1]. Niva Bupa ReAssure 3.0 mein Pre-existing Diseases ka waiting period 36 mahine hai [2]. Isliye, Pre-existing Diseases ka waiting period ICICI Lombard mein kam hai [1, 2].","[icici-chi-pw:e.i.1] e.i.1 Code- Excl01: Pre-Existing Diseases
+e.i.1 Code- Excl01: Pre-Existing Diseases
+(a) Expenses related to the treatment of a pre- existing Disease (PED) and its direct complications shall be excluded until the expiry of 24 months of continuous coverage after the date of inception of the first policy with insurer.
+(b) In case of enhancement of sum insured the exclusion shall apply afresh to the extent of sum insured increase.
+(c) If the Insured Person is continuously covered without any break as defined under the portability norms of the relevant regulatory prescriptions, then waiting period for the same would be reduced to the extent of prior coverage
+(d) Coverage under the policy after the expiry of 24 months for any pre-existing disease is subject to the same being declared at the time of application and accepted by Insurer.
+
+[nb-reassure30-pw:5.1.1] 5.1.1 Pre-existing Diseases (Code–Excl01)
+5.1.1 Pre-existing Diseases (Code–Excl01):
+(a) Expenses related to the treatment of a Pre-existing Disease (PED) and its direct complications shall be excluded until the expiry of 36 months of continuous coverage after the date of inception of the first Policy.
+(b) In case of enhancement of Sum Insured the exclusion shall apply afresh to the extent of Sum Insured increase.
+(c) If the Insured Person is continuously covered without any break as defined under the portability norms of the extant IRDAI (Insurance Products) Regulations, 2024 then waiting period for the same would be reduced to the extent of prior coverage.
+(d) Coverage under the Policy after the expiry of 36 months for any Pre-existing Disease is subject to the same being declared at the time of application and accepted by Us.",correct,yes,
+q031,comparison,en,"if i miss renewal date and fall sick during the grace period, will niva bupa or icici lombard still pay my claim??",Niva: coverage available during grace; ICICI: not available.,"For Niva Bupa ReAssure 3.0, coverage is available during the grace period [2, 4], and coverage will be given during the grace period if premium is paid in instalments [5]. For ICICI Lombard Complete Health Insurance, coverage is not available during the grace period [1].","[icici-chi-pw:f.i.10/the-policy-shall-ordinarily-be-renewable] f.i.10/the-policy-shall-ordinarily-be-renewable The policy shall ordinarily be renewable except on
+The policy shall ordinarily be renewable except on
+ground of established fraud, misrepresentation, non disclosure by the insured person provided the policy is not withdrawn and also subject to Moratorium conditions.
+  (i) Renewal shall not be denied on the ground that the insured person had made a claim or claims in the preceding policy years.
+  (ii) Request for renewal along with requisite premium shall be received by the Company before the end of the policy period.
+  (iii) At the end of the policy period, the policy shall terminate and can be renewed within the Grace Period of 30 days to maintain continuity of benefits without break in policy. Coverage is not available during the grace period. No loading shall apply on renewals based on individual claims experience. IV. For individual products, the loadings on renewal premium shall be at portfolio and not based upon any individual Policy claim experience. However, discount in premium may be provided by us to You for good claims experience. V. You shall notify Us in writing of any material change in the risk in relation to the declaration made in the proposal form or medical examination report at each renewal and We may adjust the scope of cover and/or premium, if necessary, accordingly VI. We will not carry out any fresh underwriting at renewal stage where there is no increase in the Sum Insured. Provided that where there is an improvement in the risk profile, the company may endeavor to recognize that for removal of loadings at the point of renewal.
+
+[nb-reassure30-pw:6.1.3] 6.1.3 Renewal of Policy
+6.1.3 Renewal of Policy
+A health insurance policy shall be renewable except on grounds of established fraud or non-disclosure or misrepresentation by the insured. An insurer shall not deny the renewal of a health insurance policy on the ground that the insured had made a claim or claims in the preceding policy years, except for benefit based policies where the policy terminates following payment of the benefit covered under the policy.
+(a) Request for renewal along with requisite premium shall be received by the Company before the end of the policy period.
+(b) At the end of the policy period, the policy shall terminate and can be renewed within the Grace Period of 30 days (annual installment) to maintain continuity of benefits without break in policy.
+(c) Coverage is available during the grace period.
+(d) No loading shall apply on renewals based on individual claims experience. However, discount in premium may be provided by insurers to individual policyholders for good claims experience.
+(e) Insurer shall not resort to fresh underwriting by calling for medical examination, fresh proposal form etc at renewal stage where there is no change in sum insured offered. In case increase in sum insured is requested by the policyholder, the Insurer may underwrite only to the extent of increased sum insured
+
+[nb-reassure30-pw:2.1.15] 2.1.15 Grace Period
+2.1.15 Grace Period means the specified period of time, immediately following the premium due date during
+which premium payment can be made to renew or continue a policy in force without loss of continuity benefits pertaining to waiting periods and coverage of pre-existing diseases. Coverage need not be available during the period for which no premium is received. The grace period for payment of the premium for all types of insurance policies shall be: fifteen days where premium payment mode is monthly and thirty days in all other cases. Provided the insurers shall offer coverage during the grace period, if the premium is paid in instalments during the policy period.
+
+[nb-reassure30-pw:6.1.17] 6.1.17 Premium Payment in Instalments
+6.1.17 Premium Payment in Instalments
+If the insured person has opted for Payment of Premium on an instalment basis i.e. Half Yearly, Quarterly or Monthly, as mentioned in the policy Schedule/Certificate of insurance, the following Conditions shall apply (notwithstanding any terms contrary elsewhere in the policy)
+  (i) Grace Period of 30 days in all types of policies, and a period of 15 days in case of monthly instalments.
+  (ii) For policies where premium is paid in instalments only, the coverage will be given during grace period.
+  (iii) The insured person will get the accrued continuity benefit in respect of the “Waiting Periods”, “Specific Waiting Periods” in the event of payment of premium within the stipulated grace Period.
+  (iv) No interest will be charged If the instalment premium is not paid on due date
+  (v) In case of instalment premium due not received within the grace period, the policy will get canceled.
+  (vi) In the event of a claim, all subsequent premium instalments shall immediately become due and payable.",correct,yes,
+q038,lookup,hinglish,"policy leke pachtaya, icici lombard me cancel karke paise wapas lene ke liye kitne din milte hain (free look)??",30 days.,ICICI Lombard Complete Health Insurance me new individual health insurance policies ke liye 30 days ka free look period milta hai policy document milne ke date se [2].,"[icici-chi-pw:f.i.14] f.i.14 Possibility of Revision of Terms of the Policy Including the Premium Rates
+f.i.14 Possibility of Revision of Terms of the Policy Including the Premium Rates
+The Company, , may revise or modify the terms of the policy including the premium rates. Free look period “Every insured of new individual health insurance policies, except for those policies with tenure of less than a year, shall be provided a free look period of 30 days beginning from the date of receipt of policy document, whether received electronically or otherwise, to review the terms and conditions of such policy. If the insured cancels the policy within free look period then the insured shall be entitled to a refund of the premium paid subject only to a deduction of a proportionate risk premium for the period of cover and the expenses, if any, incurred by the insurer on medical examination of the insured and stamp duty charges.”",correct,yes,
+q041,definition,hinglish,agency wale ne bola moratorium ke baad claim reject nahi hota.. ye kya hai aur icici lombard me kitne mahine ka hota hai??,60 months.,"Moratorium Period ke baad, 60 continuous months of coverage ke complete hone par, koi policy aur claim insurer dwara non-disclosure ya misrepresentation ke grounds par contestable nahi hota, except established fraud [2]. ICICI Lombard Complete Health Insurance policy mein ye 60 continuous months ka hota hai [2].","[icici-chi-pw:f.i.12] f.i.12 Moratorium Period
+f.i.12 Moratorium Period
+After completion of sixty continuous months of coverage (including portability and migration) in health insurance policy, no policy and claim shall be contestable by the insurer on grounds of non-disclosure, misrepresentation, except on grounds of established fraud. This period of sixty continuous months is called as moratorium period. The moratorium would be applicable for the sums insured of the first policy. Wherever, the sum insured is enhanced, completion of sixty continuous months would be applicable from the date of enhancement of sums insured only on the enhanced limits.",correct,yes,
+q048,cross_clause,en,can i pause my indian policy days while travling abroad if i alrdy took international/global treatment cover for usa??,"No. Flight-Mode cannot be offered together with International Cover, Borderless, or Borderless for Specific Illness.","For Niva Bupa ReAssure 3.0, the Flight-Mode benefit allows you to pause your policy for a maximum of 30 days in a Policy year if you travel outside India [1]. However, this optional benefit cannot be offered with International Cover, Borderless, or Borderless with specified illness [1].","[nb-reassure30-pw:4.48] 4.48 Flight-Mode
+4.48 Flight-Mode:
+If you are a traveler and travel outside India, then you can choose to pause your policy for a maximum of 30 days in a Policy year. The coverage of the policy will be extended by the number of days you paused it for.
+Note: • This optional benefit is not available to Non-Indian citizens & people who are not permanent residents of India. • The information (like and not limited to date of travel, proof of tickets, visa) to pause the cover should be given 48 hours before the start of the travel date. • You need to inform us if In case you return earlier. • If the return to India is later than 30 days after the pause was activated, the coverage shall automatically resume after 30 days irrespective of actual return date. • If out of all members who travelled, only one or some members return to India earlier than the notified date, then the coverages shall resume from the earliest date of return to India. • This benefit cannot be offered with International Cover, Borderless or Borderless with specified illness",correct,yes,
+q051,cross_clause,hinglish,"if i use my cashbag wallet mony to pay my copaymnt or opd bill, will my carry forward bonus reduse or my locked entry age open ho jayega?",No. Claims made under Cash-Bag+ do not impact either Booster+ accumulation or Lock the Clock.,"Claims under Cash-Bag+ will not impact Booster+, Lock the Clock [1].","[nb-reassure30-pw:4.24] 4.24 Cash-Bag+
+4.24 Cash-Bag+:
+For each claim free year get an amount equal to 10% of the premium to be paid on 1st Renewal and 5% thereafter on each renewal from 2nd renewal onwards. Get an additional 10% on the Accumulated Cash-Bag+ amount in a block of every 3 years. All this Accumulated amount can be used for OPD, pay for deductibles, pay for co-payment, Non- payable items and pay premiums. This optional benefit can be accessed through our Mobile App.
+Note: • Deductibles, Co-Payments can only be paid for claims under ReAssure 3.0 Product. • Only ReAssure 3.0 Product premium can be paid for using this Cash-Bag+ • Claims under Cash-Bag+ will not impact Booster+, Lock the Clock",correct,yes,
+q052,lookup,en,"discharge ke time hosptal me 5 hrs wait karwaya bcoz insurence took too long after final docs sent, hospital chargd extra half day room rent who pays tht??","Under Niva Bupa ReAssure 3.0, final discharge authorization must be processed within 3 hours of receiving final documents; if delayed from the insurer's end, any additional amount charged by the hospital is borne by Niva Bupa over and above the policy limits.","Niva Bupa ReAssure 3.0 will bear any additional amount charged by the hospital due to a delay from their end in processing the discharge within three hours from receiving the final documents, and this amount will be paid over and above the policy limits [1]. The provided policy text does not say this for ICICI Lombard.","[nb-reassure30-pw:6.2.4#2] 6.2.4 Claims
+6.2.4 Claims  [part 2/2]
+(d) If you opt for a Hospital room which is higher than the eligible room category as specified in your Policy Schedule, then We will pay only a pro-rated portion of the total Associated Medical Expenses (including surcharge or taxes thereon) as per the following formula: (Eligible Room Rent limit / Room Rent actually incurred) * total Associated Medical Expenses Associated Medical Expenses shall include Room Rent, nursing charges, Medical Practitioners’ fees and operation theatre charges.
+(e) For any hospitalization, we will pay for items included in the bill by the Hospital during the duration of hospitalization. Items not included in the bill will not be paid. Please Note:
+  (i) Once the final authorization request is received for discharge, the same will be processed within three hours from the final documents received. In case of delay from our end, any additional amount charged by the hospital will be borne by us. This amount will be paid over and above the policy limits.
+  (ii) We offer Cashless Everywhere, even in hospitals which are not part of our network. For More details and process please visit our website: https://transactions.nivabupa.com/cashlessclaims/pages/intimation-claim.aspx",correct,yes,
+q055,lookup,hinglish,"opd wellness addon me invisible aligners lagwaye dentist se outside network and applying for reimbursment, 20% copay katega ya reject hoga?","It will be rejected (not covered). While WellConsult+ allows reimbursement with a flat 20% co-payment for eligible dental procedures, cosmetic dental treatments including invisible aligners, dentures, and retainers are explicitly excluded.","Niva Bupa ReAssure 3.0 ke Wellconsult+ benefit me invisible aligners (without retainers) covered nahi hain [1]. Reimbursement ke case me flat 20% co-payment lagta hai [1], lekin yahan procedure hi covered nahi hai [1].","[nb-reassure30-pw:4.30] 4.30 Wellconsult+
+4.30 Wellconsult+
+Opt for Complete wellness and Out-patient benefits. • Tele/Video Consultation with General Practitioners. • Physical Consultations with Specialists & General Practitioner. • Prescribed Diagnostics • Prescribed Pharmacy • Dental Procedures. • Ophthalmological Consultations • Prescribed Physiotherapy Consultations • Online sessions on Emotional Wellness. Can be availed only through our Partner network. • Diet and Nutrition Coaching. Can be availed only through our Partner network. • Artificial Intelligence lead Smart Fitness Coaching. Can be availed only through our Partner network. • Access to Global online content on wellness through our Partner network • Access to Gym memberships on our Partner network.
+Note: • All benefits are as per limits mentioned in your policy schedule. • Claims under WellConsult+ will not impact Booster+, Lock the Clock • We will not pay for specialist consultation for Maternity and OPD Procedures. • Any cosmetic Dental (like and not limited to Dentures- Removable (complete/partial), Fixed partial dentures, Invisible Aligners (Without retainers), Removable Retainers, Fixed Retainers, Essix retainer, Space maintainers) & Ophthalmological (like and not limited to cataract, eye surgery, biometry, laser, eyesight correction surgery) procedures are not covered. • All waiting periods and exclusions will apply to this benefit. • Reimbursement is also allowed for Tele/Video Consultations, Physical Consultations, Prescribed Diagnostics, Prescribed Pharmacy, Dental Procedures, Ophthalmological Consultation, Prescribed Physiotherapy Consultations. Flat 20% co-payment will apply in case of Reimbursement. • This benefit is applicable only in India.",correct,yes,
+q056,table,en,i hv 2 yr floater policy wid my wife and we earned 6500 walking helth points in 21 mnths on app.. how much renwal discnt will we get?,"10% discount on the floater policy renewal premium (for a 2-year policy period with 6001–7500 points at 21 months, floater policies with more than 1 adult get 10%, versus 20% for 1-adult/individual plans).","For a 2-year floater policy with more than 1 Adult, having total points of 6501 – 7500 gives a 10% discount on the Policy premium [1].","[nb-reassure30-pw:table-p11-1] 4.9 Policy Period: 2 years
+Policy Period: 2 years
+Policy Start Date | End of 21 months | Points at the end of 21 months (A) This will be considered for discount on the first renewal. | Points in next 3 months (B) | Total points considered for discount (A + B) from 2nd Policy Period onwards | Discount on renewal premium (Renewal policy start date 1st April 2026) NOTE: Discount applicable on the member’s premium in Individual sum insured policies and on the Policy premium in case of Floater
+Individual sum insured policy and Floater policies with 1 Adult | Floater policies with more than 1 Adult
+1 April 2023 | 31st December 2024 | Up to 3000 | 0% | 0%
+3001 – 4500 | 5% | 2.5%
+4501 – 6000 | 15% | 7.5%
+6001 – 7500 | 20% | 10%
+>=7501 | 30% | 15%",correct,yes,
+q064,table,en,for coma to count under critical illness cover how many hours patient must be unconcious and what if coma happened bcoz of heavy drinking?,"There must be no response to external stimuli continuously for at least 96 hours, life support must be necessary, and permanent neurological deficit must be assessed at least 30 days after onset (plus 30-day survival post-diagnosis). Coma resulting directly from alcohol or drug abuse is excluded.","For coma to count as a Critical Illness under the Niva Bupa ReAssure 3.0 policy, the diagnosis must be supported by evidence of no response to external stimuli continuously for at least 96 hours [1]. A coma resulting directly from alcohol or drug abuse is excluded [1].","[nb-reassure30-pw:table-p56-1#2] 7 Table (S. No., List of Critical Illness, Definition, What Does it Mean)
+Table (S. No., List of Critical Illness, Definition, What Does it Mean)
+[Row 5] List of Critical Illness: Coma of Specified Severity
+Definition: A state of unconsciousness with no reaction or response to external stimuli or internal needs. This diagnosis must be supported by evidence of all of the following: a) no response to external stimuli continuously for at least 96 hours; b) life support measures are necessary to sustain life; and c) permanent neurological deficit which must be assessed at least 30 days after the onset of the coma. The condition has to be confirmed by a specialist medical practitioner. Coma resulting directly from alcohol or drug abuse is excluded.
+What Does it Mean: A coma is a state of unconsciousness from which the patient cannot be aroused and has no control over bodily functions. It may be caused by illness, stroke, infection, very low blood sugar or serious accident. Recovery rates vary, depending upon the depth and duration of the coma.",correct,yes,
+q065,cross_clause,en,wat does brain death mean in policy and do u cover ventilater charges to keep brain dead pateint alive?,"Brain Death is defined as the permanent, irreversible cessation of all brain function, including the brainstem, leading to death. Artificial life maintenance (such as ventilator support) after the insured person is declared brain dead or in a vegetative state is excluded.","Brain Death means the permanent, irreversible cessation of all brain function, including the brainstem, leading to the death of the person [2]. For patients on artificial life support like ventilator, we may request for assessment to ensure the insured is not brain dead, which must follow legally established procedure in the country and may include an independent specialist [1].","[nb-reassure30-pw:5.2.7] 5.2.7 Artificial life maintenance for the Insured Person who has been declared brain dead or in vegetative
+5.2.7 Artificial life maintenance for the Insured Person who has been declared brain dead or in vegetative
+state. In patients on artificial life support like ventilator, we may request for assessment to ensure the insured is not brain dead. The assessment MUST follow legally established procedure in the country. We may also recommend an independent specialist as a part of the team responsible for the assessment.
+
+[nb-reassure30-pw:2.2.5] 2.2.5 Brain Death
+2.2.5 Brain Death means the permanent, irreversible cessation of all brain function, including the
+brainstem, leading to the death of the person.",correct,yes,
+q066,table,hinglish,reassure 3.0 me bengaluru aur noida kaunsa pricing zone me aata hai?,"Under Niva Bupa ReAssure 3.0 zonal pricing, Noida (and Gautam Buddha Nagar) falls in Zone 2, while Bengaluru (and Bangalore Rural) falls in Zone 5.","Niva Bupa ReAssure 3.0 ke mutabik, Bengaluru Zone 5 mein aata hai [1] aur Noida Zone 6 mein aata hai [1].","[nb-reassure30-pw:6.2.8] 6.2.8 Zonal pricing
+6.2.8 Zonal pricing
+For the purpose of calculating premium, the country has been divided into the following 2 zones:
+(a) Zone 1: Delhi, Surat, Faridabad, Gurgaon, Nashik, Ghaziabad
+(b) Zone 2: Surendra Nagar, Ahmedabad, Vadodara, Gandhi Nagar, Anand, Mahesana, Kheda, Hisar, Sonipat, Panipat, Rohtak, Jhajjar, Palwal, Sirsa, Mahendragarh, Kaithal, Jind, Nuh, Rewari, Kurukshetra, Karnal, Charkhi Dadri, Aligarh, Alwar, Bagpat, Bulandshahr, Gautam Buddha Nagar, Hapur, Mathura, Meerut, Muzaffarnagar, Noida, Saharanpur, Shamli, Khandwa, Jhabua, Dewas, Khargone, Indore, Ujjain, Dhar
+(c) Zone 3: Palghar, Mumbai, Thane, Raigarh(Mh), Agra, Bhopal, Telangana, Kolkata, Asansol
+(d) Zone 4: Rest Of Gujarat, Rest Of Maharastra, Rest Of Madhya Pradesh, Daman And Diu, Dadra And Nagar Haveli, Visakhapatnam, Vizianagaram, Ludhiana, Mohali, Amritsar, Dehradun, Tirupati, Vijayawada
+(e) Zone 5: Rest Of Haryana, Allahabad, Bengaluru, Bangalore Rural, Tumkur, Kolar, Chikkaballapur, Ramanagar, Chandigarh, Jaipur, Kerala, Lakshadweep, Chennai, North 24 Parganas, Howrah, Hooghly, South 24 Parganas, Nadia, North Presidency, South Presidency, Barasat
+(f) Zone 6: Rest Of Andhra Pradesh, Patiala, Rest Of Uttarakhand, Vellore, Tiruvannamalai, Villupuram, Kanchipuram, Tiruvallur, Tirupattur, Bihar, Rest Of Uttar Pradesh
+(g) Zone 7: Rest Of Punjab, Rest Of Karnataka, Rest Of Rajasthan, Goa, Jharkhand
+(h) Zone 8: Rest Of Tamilnadu, Rest Of West Bengal, Himachal Pradesh, Andaman And Nicobar Islands, Arunachal Pradesh, Assam, Chhattisgarh, Jammu And Kashmir, Orissa, Sikkim, Ladakh, Manipur, Meghalaya, Mizoram, Nagaland, Puducherry, Tripura Your premium depends upon your residential city. Please inform us immediately in case of change in your city.",partial,no,
+q069,cross_clause,hinglish,opd app addon liya hai.. kaan ka mail (ear wax) nikalwane doctor pe jau toh consumables ka kharcha bhi ussi me cover hoga ya jeb se dena pdega??,"Syringing ear to remove wax is a covered minor procedure under BeFit, but the minor procedure cover pays ONLY the administration cost. Consumables are covered separately under BeFit's Pharmacy cover, and if your Pharmacy Sum Insured is exhausted, out of scope, or the item is on the IRDAI non-payable list, you must pay for the consumables yourself.","Syringing ear to remove wax (kaan ka mail nikalna) mein administration ka cost cover hota hai, lekin consumables ka actual cost pharmacy cover ke antargat cover hota hai [1]. Agar pharmacy cover ka Sum Insured exhaust ho chuka hai, pharmacy cover ke scope se bahar hai, ya IRDAI list of non-payables ke anusar consumable non-payable item hai, toh consumables ka kharcha Insured Person ko apni jeb se dena padega [1].","[icici-chi-pw:d.17.ii/list-of-minor-procedures-covered-under-t] d.17.ii/list-of-minor-procedures-covered-under-t List of Minor Procedures covered under this Optional Cover #
+List of Minor Procedures covered under this Optional Cover #
+Drainage of abscess Injection including Intramuscular (Per Injection cost) Intravenous injection(IV) Sprain Management (Joint movement/exercise) Otoscopic examination (Magnifying otoscopy) Nasal packing for control of haemorrhage Nebulizer therapy Removal of foreign body Suturing(Staple under LA) Removal of suture Stabilization of joint Syringing ear to remove wax Application or removal of plaster cast Laryngoscopy Minor wound management #This includes only the cost of administration. The actual cost of consumables shall be covered under the pharmacy cover. However, the said cost will have to be borne by the Insured Person in case the Sum Insured under the Pharmacy Cover has been exhausted or is out of scope of the Pharmacy Cover or in case the consumable is a non-payable item as per IRDAI list of non-payables",correct,yes,
+q072,cross_clause,hinglish,mere paas 1500 wellness points pade hai app me.. kitne rupay ke barabar hote h ye aur kya iska direct cash bank me le skte h? expire kab honge?,"At INR 0.25 per point, 1,500 points are worth Rs. 375 (and exceed the 400-point minimum required for redemption). You cannot take cash reimbursement—points can only be redeemed on the mobile app for OPD consultations, medicines, diagnostics, or health supplements. They can be carried forward for up to 3 years on continuous renewal and must be redeemed by the end of the 3rd policy year or they are forfeited.",Wellness points ke against koi cash reimbursement ya redemption available nahi hai [1]. Ye points maximum 3 saal tak carry forward kiye ja sakte hain aur 3rd Policy Year ke end mein redeem karne padte hain; policy expire hone par accured wellness points 3 mahine se zyada carry forward nahi ho sakte [1].,"[icici-chi-pw:d.13.c-wellness-activities.2/terms-and-conditions-for-redemption-of-w#2] d.13.c-wellness-activities.2/terms-and-conditions-for-redemption-of-w Terms and Conditions for Redemption of Wellness Points
+Terms and Conditions for Redemption of Wellness Points  [part 2/3]
+Any such information provided by the Insured Person in this regard shall be used solely for the purpose of providing these wellness services and kept confidential with Us/Our Network Providers/Health Service Providers at all times. • The Insured Person shall notify the Company and submit the relevant documents, reports, receipts as and when required by the Company within 60 days of undertaking any wellness activity. • The Insured Person agrees that choosing to utilize any of the wellness services or any information or advise rendered by Our Health Service Providers or Network Providers or the Company will be solely at the Insured Person’s discretion and own risk and should not be, used to diagnose or identify treatment for a medical or mental health condition. • The Wellness Points earned by the Insured person through the Wellness Program can be carried forward for a maximum of 3 years and shall have to be redeemed at the end of the 3rd Policy Year. • In case, the Insured Person does not wish to redeem the wellness points earned, the same will be forfeited. • In case of expiry of Policy, the accrued wellness points may be carried forward for a period not exceeding three months • There shall not be any cash reimbursement or redemption available against the wellness points accumulated by an Insured Person. • We or Our Health Service Providers or Our Network Providers do not warrant the validity, accuracy, completeness, safety, quality, or applicability of",partial,yes,The model didn't answer wellness point conversion rate
+q074,cross_clause,en,"if i remove the CPI inflation cover addon at 4th yr renwal to save preium, do i keep the 2.1 lakh inflation amount alrdy added in last 3 yrs?","No. If you opt out of Sum Insured Protector at renewal, the entire accrued amount accumulated under Sum Insured Protector till date is reduced to zero (Nil).","In the ICICI Lombard Complete Health Insurance policy, if an Insured Person opts out of the Sum Insured Protector Cover at Renewal, all the accrued amount under the Sum Insured Protector Cover in the Policy till date will be reduced to zero [1].","[icici-chi-pw:d.17.vi/payment-of-claims#4] d.17.vi/payment-of-claims Payment of Claims
+Payment of Claims  [part 4/4]
+(13) Sum Insured Protector The Sum Insured Protector Cover is designed to protect the Annual Sum Insured against rising inflation by linking the Annual Sum Insured under the Basic Cover to the Consumer Price index (CPI). The Annual Sum Insured will be increased on cumulative basis at each Renewal on the basis of inflation rate in previous year. Inflation rate would be computed as the average CPI of the entire calendar year published by the Central Statistical Organisation (CSO). The % increase will be applicable only on Annual Sum Insured under the Policy and not on Loyalty Bonus/Super Loyalty Bonusor any other Covers which leads to increase in Sum Insured. In case, an Insured Person(s) opts out of Sum Insured Protector Cover at Renewal, all the accrued amount under the Sum Insured Protector Cover in the Policy till date will be reduced to zero",correct,yes,
+q078,lookup,hinglish,"bought fresh policy 2 mnths back, had no histry of BP or heart issue befor buying, sudenly got cardiac problm on day 60.. coverd hai kya?","Under ICICI Lombard Complete Health Insurance, treatment of Hypertension, Diabetes, and Cardiac Conditions within the first 90 days from first policy commencement is excluded (unless pre-existing and disclosed at underwriting, or after >12 months continuous coverage).","ICICI Lombard Complete Health Insurance ke tahat, expenses related to the treatment of Cardiac Conditions within 90 days from the first policy commencement date are excluded unless they are pre-existing and disclosed at the time of underwriting [1]. However, this exclusion shall not apply if the Insured Person has continuous coverage for more than twelve months [1].","[icici-chi-pw:e.i.3] e.i.3 Expenses related to the treatment of the below mentioned illness within 90 days from the first po...
+e.i.3 Expenses related to the treatment of the below mentioned illness within 90 days from the first policy commencement date shall be excluded unless
+they are pre-existing and disclosed at the time of underwriting
+  (i) Hypertension
+  (ii) Diabetes
+  (iii) Cardiac Conditions
+(a) This exclusion shall not, however, apply if the Insured Person has continuous coverage for more than twelve months.
+(b) The within referred waiting period is made applicable to the enhanced Sum Insured in the event of granting higher sum insured subsequently.",correct,yes,
+q092,comparison,hinglish,my eye power is -8.0 diopters in both eyes.. specs hatane wali refractive eye surgery cover hogi kya policy me?,"Both Niva Bupa ReAssure 3.0 and ICICI Lombard Complete Health Insurance exclude refractive error correction only when the error is LESS than 7.5 dioptres (Code-Excl15; Niva explicitly notes -7.75D or worse is >=7.5D magnitude), so -8.0 dioptres is not excluded under Excl15 (subject to policy terms, medical necessity, and waiting periods; excluded under Niva WellConsult+ OPD).","ICICI Lombard Complete Health Insurance aur Niva Bupa ReAssure 3.0 mein refractive error ke correction ke liye treatment ke expenses exclude hain jab refractive error 7.5 dioptres se kam ho [1, 2]. Aapka eye power -8.0 diopters hai, lekin diye gaye excerpts yeh nahi batate ki specs hatane wali refractive eye surgery cover hogi ya nahi.","[icici-chi-pw:e.i.5.xii] e.i.5.xii Code- Excl15: Refractive Error: Expenses related to the treatment for correction of eye sight due...
+e.i.5.xii Code- Excl15: Refractive Error: Expenses related to the treatment for correction of eye sight due to refractive error less than 7.5 dioptres
+
+[nb-reassure30-pw:5.1.13] 5.1.13 Refractive Error (Code-Excl15)
+5.1.13 Refractive Error (Code-Excl15)
+Expenses related to the treatment for correction of eye sight due to refractive error less than 7.5 dioptres.
+Note: Less than 7.5 Diopter means a power of eye either >7.5 Dioptre for Hypermetropia or far sightedness (say +7.75 Dioptre) or < 7.5 Dioptre for Myopia or near sightedness (say -7.75 Dioptre).",correct,yes,
+q096,table,hinglish,"hospital final bill me diaper, baby food, pulseoxymeter charges aur admission kit ke paise kaat liye tpa ne.. konsa non payable hai aur konsa room rent me judna chahiye tha??","In both policies' Annexure I tables: Baby Food (#1) and Diapers of any type (#17) are in List I (non-payable items, unless Claim Safeguard+ / Claim Protector add-on is opted), whereas Admission Kit (#27) and Pulseoxymeter Charges (#37) are in List II (items that must be subsumed into Room Charges by the hospital rather than billed separately).","Niva Bupa ReAssure 3.0 ke anusar, baby food aur diaper List I ke non-payable expenses hain [2]. Admission kit aur pulseoxymeter charges List II ke antargat room charges mein subsume kiye jaate hain [1].","[nb-reassure30-pw:table-p47-2] 7 List II – Items that are to be subsumed into Room Charges
+List II – Items that are to be subsumed into Room Charges
+1. BABY CHARGES (UNLESS SPECIFIED/INDICATED)
+2. HAND WASH
+3. SHOE COVER
+4. CAPS
+5. CRADLE CHARGES
+6. COMB
+7. EAU-DE-COLOGNE / ROOM FRESHNERS
+8. FOOT COVER
+9. GOWN
+10. SLIPPERS
+11. TISSUE PAPER
+12. TOOTH PASTE
+13. TOOTH BRUSH
+14. BED PAN
+15. FACE MASK
+16. FLEXI MASK
+17. HAND HOLDER
+18. SPUTUM CUP
+19. DISINFECTANT LOTIONS
+20. LUXURY TAX
+21. HVAC
+22. HOUSE KEEPING CHARGES
+23. AIR CONDITIONER CHARGES
+24. IM IV INJECTION CHARGES
+25. CLEAN SHEET
+26. BLANKET/WARMER BLANKET
+27. ADMISSION KIT
+28. DIABETIC CHART CHARGES
+29. DOCUMENTATION CHARGES/ ADMINISTRATIVE EXPENSES/ TPA CHARGES LEVIED BY THE HOSPITAL
+30. DISCHARGE PROCEDURE CHARGES
+31. DAILY CHART CHARGES
+32. ENTRANCE PASS / VISITORS PASS CHARGES
+33. EXPENSES RELATED TO PRESCRIPTION ON DISCHARGE
+34. FILE OPENING CHARGES
+35. INCIDENTAL EXPENSES / MISC. CHARGES (NOT EXPLAINED)
+36. PATIENT IDENTIFICATION BAND / NAME TAG
+37. PULSEOXYMETER CHARGES
+
+[nb-reassure30-pw:table-p46-1#1] 7 List I – Expenses not covered
+List I – Expenses not covered
+1. BABY FOOD
+2. BABY UTILITIES CHARGES
+3. BEAUTY SERVICES
+4. BELTS/ BRACES
+5. BUDS
+6. COLD PACK/HOT PACK
+7. CARRY BAGS
+8. EMAIL / INTERNET CHARGES
+9. FOOD CHARGES (OTHER THAN PATIENT’s DIET PROVIDED BY HOSPITAL)
+10. LEGGINGS
+11. LAUNDRY CHARGES
+12. MINERAL WATER
+13. SANITARY PAD
+14. TELEPHONE CHARGES
+15. GUEST SERVICES
+16. CREPE BANDAGE
+17. DIAPER OF ANY TYPE
+18. EYELET COLLAR
+19. SLINGS
+20. BLOOD GROUPING AND CROSS MATCHING OF DONORS SAMPLES
+24. ATTENDANT CHARGES
+25. EXTRA DIET OF PATIENT (OTHER THAN THAT WHICH FORMS PART OF BED CHARGE)
+26. BIRTH CERTIFICATE
+27. CERTIFICATE CHARGES
+28. COURIER CHARGES
+29. CONVEYANCE CHARGES
+30. MEDICAL CERTIFICATE
+31. MEDICAL RECORDS
+32. PHOTOCOPIES CHARGES
+33. MORTUARY CHARGES
+34. WALKING AIDS CHARGES
+35. OXYGEN CYLINDER (FOR USAGE OUTSIDE THE HOSPITAL)
+36. SPACER
+37. SPIROMETRE
+38. NEBULIZER KIT
+39. STEAM INHALER
+40. ARMSLING
+41. THERMOMETER
+42. CERVICAL COLLAR
+43. SPLINT
+47. LUMBO SACRAL BELT
+48. NIMBUS BED OR WATER OR AIR BED CHARGES
+49. AMBULANCE COLLAR
+50. AMBULANCE EQUIPMENT
+51. ABDOMINAL BINDER
+52. PRIVATE NURSES CHARGES- SPECIAL NURSING CHARGES
+53. SUGAR FREE Tablets
+54. CREAMS POWDERS LOTIONS (Toiletries are not payable, only prescribed medical pharmaceuticals payable)
+55. ECG ELECTRODES
+56. GLOVES
+57. NEBULISATION KIT
+58. ANY KIT WITH NO DETAILS MENTIONED [DELIVERY KIT, ORTHOKIT, RECOVERY KIT, ETC]
+59. KIDNEY TRAY
+60. MASK",correct,yes,
+q101,table,hinglish,"i live in vashi navi mumbai.. mera complaint kis insurance ombudsman office me jayega, mumbai santacruz ya thane ya pune??","Office of the Insurance Ombudsman, Thane (2nd Floor, Jeevan Chintamani Building, Vasantrao Naik Mahamarg, Thane West - 400604, email oio.thane@cioins.co.in / bimalokpal.thane@cioins.co.in), which has jurisdiction over Navi Mumbai, Thane, Raigad, Palghar, and Mumbai wards M/E, M/W, N, S, and T (note: ICICI's older table also lists Navi Mumbai/Thane under Pune alongside Thane).","For ICICI Lombard Complete Health Insurance, your complaint will go to the Thane office [1]. For Niva Bupa ReAssure 3.0, your complaint will also go to the Thane office [2].","[icici-chi-pw:table-p30-2] g.i.2/annexure-a Table (Office Details, Jurisdiction of Office Union Territory, District))
+Table (Office Details, Jurisdiction of Office Union Territory, District))
+Office Details: PATNA Insurance Ombudsman Office of the Insurance Ombudsman, 2nd Floor, Lalit Bhawan, Bailey Road, Patna 800 001. Tel.: 0612-2547068 Email: bimalokpal.patna@cioins.co.in
+Jurisdiction of Office Union Territory, District): Bihar, Jharkhand.
+Office Details: PUNE Office of the Insurance Ombudsman, Jeevan Darshan Bldg., 3rd Floor, C.T.S. No.s. 195 to 198, N.C. Kelkar Road, Narayan Peth, Pune – 411 030. Tel.: 020-41312555 Email: bimalokpal.pune@cioins.co.in
+Jurisdiction of Office Union Territory, District): Maharashtra, Area of Navi Mumbai and Thane excluding Mumbai Metropolitan Region.
+Office Details: THANE Office of the Insurance Ombudsman, 2nd Floor,Jeevan Chintamani Building, Vasantrao Naik Mahamarg, Thane (West) Thane - 400604 Email: bimalokpal.thane@cioins.co.in
+Jurisdiction of Office Union Territory, District): Area of Navi Mumbai, Thane District, Raigad District, Palghar District and wards of Mumbai, M/East, M/West, N, S and T.”
+
+[nb-reassure30-pw:table-p52-1] 7 Annexure II - List of Insurance Ombudsmen
+Annexure II - List of Insurance Ombudsmen
+Office Details: PATNA Ms. Susmita Mukherjee Office of the Insurance Ombudsman, 2nd Floor, Lalit Bhawan, Bailey Road, Patna 800 001. Tel.: 0612-2547068 Email: oio.patna@cioins.co.in
+Jurisdiction: Bihar, Jharkhand
+Office Details: PUNE Shri Sunil Jain Office of the Insurance Ombudsman, Jeevan Darshan Bldg., 3rd Floor, C.T.S. No.s. 195 to 198, N.C. Kelkar Road, Narayan Peth, Pune – 411 030. Tel.: 020-41312555 Email: oio.pune@cioins.co.in
+Jurisdiction: State of Goa and State of Maharashtra excluding areas of Navi Mumbai, Thane district,Palghar District, Raigad district & Mumbai Metropolitan Region
+Office Details: THANE Shri Umesh Sinha Office of the Insurance Ombudsman, 2nd Floor,Jeevan Chintamani Building, Vasantrao Naik Mahamarg, Thane (West)- 400604 Tel.: 022-20812868/69 Email: oio.thane@cioins.co.in
+Jurisdiction: Area of Navi Mumbai, Thane District, Raigad District, Palghar District and wards of Mumbai, M/East, M/ West, N, S and T.”",correct,yes,
+q104,comparison,en,is deep brain stimlation and bronchial thermoplsty coverd under modern treatmnts in both niva bupa and icici lombard?,"Yes. Both Deep Brain Stimulation (#9) and Bronchial Thermoplasty (#11) are covered modern/technological advancement treatments under both Niva Bupa ReAssure 3.0 (up to plan limits, or up to Sum Insured if Modern Treatments+ is opted on Classic/Select) and ICICI Lombard Complete Health Insurance (up to Annual Sum Insured).","Yes, Deep Brain stimulation and Bronchial Thermoplasty are covered under modern treatments in Niva Bupa [1] and under technological advancements and treatments up to the Annual Sum Insured in ICICI Lombard [2, 4].","[nb-reassure30-pw:4.2.2] 4.2.2 We pay for the below specified Modern treatments, up to what your plan covers,
+4.2.2 We pay for the below specified Modern treatments, up to what your plan covers,
+(1) Uterine Artery Embolization and HIFU (High intensity focused ultrasound)
+(2) Uterine Artery Embolization and HIFU (High intensity focused ultrasound)
+(3) Vaporisation of the prostrate (Green laser treatment or holmium laser treatment)
+(4) Stem cell therapy: Hematopoietic stem cells for bone marrow transplant for haematological conditions
+(5) Balloon Sinuplasty
+(6) Oral Chemotherapy
+(7) Robotic surgeries
+(8) Stereotactic radio Surgeries
+(9) Deep Brain stimulation
+(10) Intra vitreal injections
+(11) Bronchical Thermoplasty
+(12) IONM - (Intra Operative Neuro Monitoring)
+
+[icici-chi-pw:table-p5-1] d.3 Annual Sum Insured
+Annual Sum Insured
+1. Uterine Artery Embolization and HIFU (High intensity focused ultrasound)
+2. Immunotherapy- Monoclonal Antibody to be given as injection
+3. Vaporisation of the prostrate (Green laser treatment or holmium laser treatment)
+4. Stem cell therapy: Hematopoietic stem cells for bone marrow transplant for haematological conditions
+5. Balloon Sinuplasty
+6. Oral Chemotherapy
+7. Robotic surgeries
+8. Stereotactic radio Surgeries
+9. Deep Brain stimulation
+10. Intra vitreal injections
+11. Bronchical Thermoplasty
+12. IONM - (Intra Operative Neuro Monitoring)
+
+[icici-chi-pw:d.3] d.3 Technological advancements and Treatments
+d.3 Technological advancements and Treatments
+We will cover the Medical Expenses incurred in respect of Hospitalization of the Insured Person for the below mentioned Technological advancements and treatments during the Policy Period, up to the Annual Sum Insured",correct,yes,
+q105,comparison,en,compare critcal illness survivl period rule after diagnosis btwn reassure 3.0 and complete health insurence,"Both policies have an initial 90-day waiting period from inception and pay the Critical Illness benefit only once in a lifetime. However, Niva Bupa ReAssure 3.0 requires the insured person to survive for a minimum of 30 days post-diagnosis, whereas ICICI Lombard Complete Health Insurance specifies no 30-day survival period (paying the Insured or Nominee/legal heir, requiring claim intimation within 30 days of diagnosis/procedure).","For Niva Bupa ReAssure 3.0, the Insured Person should survive for a minimum of 30 days post the diagnosis of critical illness [1]. The provided policy excerpts for ICICI Lombard Complete Health Insurance do not mention a survival period rule.","[nb-reassure30-pw:4.44] 4.44 Critical Illness
+4.44 Critical Illness
+We will pay if you get any of the critical illness mentioned in Annexure IV
+Note: • The Critical Illness first occurs and is diagnosed by a Medical Practitioner within India during the Policy Period and after completion of the 90 day from the inception of the First Policy with Us. • The Insured Person should survive for a minimum of 30 days, post the diagnosis of critical illness. • This benefit will only be given once in the lifetime of the consumer.",correct,yes,
+q111,definition,en,"hospitl has deluxe single room, super single room and basic single ac room.. wich one counts as single private room as per defination??",An air-conditioned room for a single patient with an attached toilet (lavatory and bath) that is the MOST basic and MOST economical of all single-room accommodations available in that hospital.,"As per the Single Private Room definition, it is an air conditioned room in a Hospital where a single patient is accommodated and which has an attached toilet (lavatory and bath), and such room type shall be the most basic and the most economical of all accommodations available as a Single room in that Hospital [1].","[icici-chi-pw:c.ii#3] c.ii Specific Definitions (Definitions other than those mentioned under c.i. above)
+c.ii Specific Definitions (Definitions other than those mentioned under c.i. above)  [part 3/4]
+Policy means these Policy wordings, the Policy Schedule and any applicable endorsements or extensions attaching to or forming part thereof. The Policy contains details of the extent of cover available to You, what is excluded from the cover and the terms & conditions on which the Policy is issued to You. Proposer/ Policyholder means the person(s) or the entity named in the Policy Schedule who executed the Policy Schedule and is (are) responsible for payment of premium(s). Policy Period means the period commencing from the Policy Period Start Date, Time and ending at the Policy Period End Date, Time of the Policy and as specifically appearing in the Policy Schedule. Policy Year means a period of twelve months beginning from the Policy Period Start Date and ending on the last day of such twelve-month period. For the purpose of subsequent years, “Policy Year” shall mean a period of twelve months beginning from the end of the previous Policy Year and lapsing on the last day of such twelve- month period, till the Policy Period End Date, as specified in the Policy Schedule Single Private Room means an air conditioned room in a Hospital where a single patient is accommodated and which has an attached toilet (lavatory and bath). Such room type shall be the most basic and the most economical of all accommodations available as a Single room in that Hospital.",correct,yes,
+q114,comparison,hinglish,agar company future me mera health plan band (withdraw) kr deti h toh mujhe kitne din pehle btana pdega unko??,"Both insurers must intimate you 90 days prior to policy expiry if the product is withdrawn, and both allow migrating to a similar product with accrued continuity benefits (Niva Bupa also explicitly mentions an option to renew the same product up to 90 days from the renewal date).",Company aapko product withdrawal ke baare me policy ke expiry se 90 days pehle intimate karegi [1] [2].,"[nb-reassure30-pw:6.1.7] 6.1.7 Withdrawal of Policy
+6.1.7 Withdrawal of Policy
+  (i) In the likelihood of this product being withdrawn in future, the Company will intimate the insured person about the same 90 days prior to expiry of the policy.
+  (ii) Insured Person will have the option to either renew (up to 90 days from renewal date) same product or to migrate to a similar health insurance product available with the Company at the time of renewal with all the accrued continuity benefits such as cumulative bonus, waiver of waiting period as per IRDAI guidelines, provided the policy has been maintained without a break.
+
+[icici-chi-pw:f.i.11] f.i.11 Withdrawal of Policy
+f.i.11 Withdrawal of Policy
+  (i) In the likelihood of this product being withdrawn in future, the Company will intimate the insured person about the same 90 days prior to expiry of the policy.
+  (ii) Insured Person will have the option to migrate to similar health insurance product available with the Company at the time of renewal with all the accrued continuity benefits such as cumulative bonus, waiver of waiting period as per regulatory prescriptions, provided the policy has been maintained without a break.",correct,yes,

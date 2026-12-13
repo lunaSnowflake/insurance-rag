@@ -33,6 +33,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from _env import load_env
 from _progress import progress, write
 
 PROMPT = """You help a search engine find clauses in English health-insurance policy documents.
@@ -97,10 +98,16 @@ def parse_anthropic(resp):
         raise ValueError("unexpected Anthropic response shape")
 
 
-def _retry_after(err):
-    """Seconds the server asks us to wait (Retry-After header), capped; None if absent or not a number."""
+def _retry_after(err, now=time.time):
+    """Seconds the server asks us to wait: the Retry-After header (capped at 120), else OpenRouter's X-RateLimit-Reset
+    (epoch milliseconds) when that is within 2 minutes; None otherwise (a reset hours away is a daily quota: do not wait)."""
     try:
         return min(120.0, max(0.0, float(err.headers.get("Retry-After"))))
+    except (TypeError, ValueError, AttributeError):
+        pass
+    try:
+        wait = float(err.headers.get("X-RateLimit-Reset")) / 1000.0 - now()
+        return wait + 1.0 if 0 <= wait <= 120 else None
     except (TypeError, ValueError, AttributeError):
         return None
 
@@ -190,6 +197,7 @@ def main(argv=None, sleep=time.sleep):
     ap.add_argument("--pause", type=float, default=1.0, help="seconds between calls (free tiers have rate limits)")
     ap.add_argument("--dry-run", action="store_true", help="print the prompt for the first question and stop")
     a = ap.parse_args(argv)
+    load_env()
 
     if a.split in ("test", "all") and not a.allow_test:
         raise SystemExit("refusing to touch the test split: it stays untouched until the final run (use --allow-test then)")

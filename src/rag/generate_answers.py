@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "eval"))
+from _env import load_env  # noqa: E402
 from _progress import progress, write  # noqa: E402
 from rewrite_queries import parse_anthropic, parse_gemini, post_json  # noqa: E402  (retry/backoff lives there)
 
@@ -141,6 +142,32 @@ def call_anthropic(model, key, prompt, max_tokens=MAX_TOKENS, **kw):
     return parse_anthropic(resp)
 
 
+def _openai_compatible(url, model, key, prompt, max_tokens, **kw):
+    """OpenAI chat-completions format, used by OpenRouter and Groq. Reasoning models spend part of max_tokens on thinking.
+    The User-Agent is set because some providers' firewalls (Groq's) refuse Python's default one."""
+    body = {"model": model, "temperature": TEMPERATURE, "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": prompt}]}
+    resp = post_json(url, {"Authorization": f"Bearer {key}", "User-Agent": "insurance-rag/1.0"}, body, **kw)
+    if resp.get("error"):
+        raise RuntimeError(f"provider error: {str(resp['error'])[:300]}")
+    ch = (resp.get("choices") or [{}])[0]
+    LAST["finish"] = ch.get("finish_reason")
+    if LAST["finish"] == "length":
+        raise Truncated(f"reply cut off at the {max_tokens}-token limit (thinking tokens count); raise --max-tokens")
+    text = (ch.get("message") or {}).get("content")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError(f"empty reply from provider (finish_reason={LAST['finish']})")
+    return text
+
+
+def call_openrouter(model, key, prompt, max_tokens=MAX_TOKENS, **kw):
+    return _openai_compatible("https://openrouter.ai/api/v1/chat/completions", model, key, prompt, max_tokens, **kw)
+
+
+def call_groq(model, key, prompt, max_tokens=MAX_TOKENS, **kw):
+    return _openai_compatible("https://api.groq.com/openai/v1/chat/completions", model, key, prompt, max_tokens, **kw)
+
+
 def call_echo(model, key, prompt, max_tokens=None, **kw):
     """Offline stand-in for plumbing tests: cites excerpt [1] if there is one, else abstains. Measures nothing about LLMs."""
     if "(no excerpts were found)" in prompt:
@@ -149,7 +176,7 @@ def call_echo(model, key, prompt, max_tokens=None, **kw):
 
 
 PROVIDERS = {"gemini": (call_gemini, "GEMINI_API_KEY"), "anthropic": (call_anthropic, "ANTHROPIC_API_KEY"),
-             "echo": (call_echo, None)}
+             "openrouter": (call_openrouter, "OPENROUTER_API_KEY"), "groq": (call_groq, "GROQ_API_KEY"), "echo": (call_echo, None)}
 
 
 # ---------------------------------------------------------------- data
@@ -266,6 +293,7 @@ def main(argv=None, sleep=time.sleep):
     ap.add_argument("--show", type=int, default=0, metavar="N", help="print the first N answers next to the reference answers")
     ap.add_argument("--golden", type=Path, help="needed only for --show (reference answers)")
     a = ap.parse_args(argv)
+    load_env()
 
     cmeta, recs = load_contexts(a.contexts)
     if cmeta.get("split") == "test" and not a.allow_test:

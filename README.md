@@ -872,7 +872,40 @@ What it shows (simple version):
 (The earlier 0.89 was an undercount caused by cut-off replies. One reply, q100, stopped early for a reason other than the
 token limit; the script now saves the provider's stop reason and re-asks when a reply is not valid JSON, up to 2 extra times.)
 
-## Judge: is the answer actually right? (built; labels pending)
+### Run 9: answer quality, dev, judged (`gemini-3.5-flash-lite` answers, judge `openai/gpt-oss-120b` prompt `0b4b8425`, answer prompt `72a9695b`)
+
+Same model, same prompt, same 84 questions (77 answerable, 7 trap). The only difference is the excerpts the model was shown:
+`retrieved` = the top 5 from our pipeline (the real product); `gold` = the chunks a human marked as the right ones (the best case,
+perfect retrieval). The gap between the two is the cost of imperfect retrieval.
+
+| | retrieved | gold |
+|---|---|---|
+| answerable, graded correct | 65/77 = 0.84 (0.75-0.91) | 68/77 = 0.88 (0.79-0.94) |
+| answerable, correct or partial | 73/77 = 0.95 | 72/77 = 0.94 |
+| the 12 / 9 that are not correct | 8 partial, 2 wrong, 2 false abstain | 4 partial, 3 wrong, 2 false abstain |
+| faithful (of answers given) | 70/75 = 0.93 | 71/75 = 0.95 |
+| trap questions abstained | 7/7 | 7/7 |
+| English / Hinglish correct | 31/35 / 34/42 | 30/35 / 38/42 |
+| lookup / table / definition | 39/42 / 10/12 / 4/7 | 39/42 / 11/12 / 7/7 |
+| comparison / cross_clause | 6/8 / 6/8 | 5/8 / 6/8 |
+
+What it shows (simple version):
+- **Retrieval is not what limits answer quality.** Perfect retrieval gains 3 questions of 77 (0.84 -> 0.88), well inside the
+  noise (the ranges overlap almost entirely). Pre-registered H1 (gold clearly better) is not supported.
+- **Pre-registered H2 (false abstention is the main failure) is not supported either:** both runs have 2 false abstains of 77.
+  The main shortfall is `partial` answers, correct but incomplete (8 retrieved, 4 gold), partly the judge's strictness
+  (known quirk 1).
+- **H3 (trap questions abstained):** 7/7 on dev. With 7 questions the true rate could still be about 0.65, so not "solved"; the
+  remaining 3 trap questions are in test.
+- **Subgroup differences are noise.** Groups hold 7 to 42 questions, so ranges are wide (comparison 0.41-0.93). English
+  versus Hinglish flips direction between the runs. The only difference worth a look is `definition` under retrieved (4/7
+  against 7/7): three questions.
+- The judge is stricter than a human (known quirk 1), so "correct" is a lower bound; "correct or partial" is the upper view.
+
+**A daily limit on the free judge tier:** Groq allows 200,000 tokens per day for this model; one pass over 75 answers uses about
+150,000, so one full pass a day. The script stops with "run the same command again to resume" and loses nothing.
+
+## Judge: is the answer actually right? (v1 calibrated and accepted)
 
 Automatic checks say whether the model cited the right chunk, not whether the answer is correct. A second LLM (the judge)
 grades each answer, but we only trust it after it agrees with a human.
@@ -901,6 +934,80 @@ abstaining on a trap question as right, both by code. Answering a trap question 
 | What the judge sees | Question, reference answer, answer, the CITED excerpts only | All five retrieved excerpts | Faithfulness is "supported by what it cites"; a claim backed only by an uncited excerpt is a citation error worth catching |
 | Trust | Calibrate on 30 hand labels first, with a pass rule fixed beforehand | Use the judge because it sounds sensible | Without a human check the judge could be consistently wrong and we would never know |
 
+**What the labels showed, and the check added because of it.** The 30 hand labels came back 29 `correct` + `yes` and 1 `partial`
+(q072: the answer did not give the wellness-point conversion rate). That is good news about the answers, but it makes the
+calibration easy to pass for the wrong reason: a judge that stamps everything "correct" would agree with 29 of 30, and kappa
+is uninformative when nearly all labels are one class. So the judge must also pass **negative controls** (`--controls`), built from
+the labelled answers and known to be bad by construction, so they need no human label:
+
+| Control | How it is made | The judge must |
+|---|---|---|
+| swap | answer (and its excerpts) from a different question | not grade it "correct" (at least 90%) |
+| number | a number that also appears in the reference is changed (15 -> 22) | not grade it "correct", and flag it unfaithful (at least 80% each) |
+| claim | one unsupported sentence appended ("...with no waiting period") | flag it unfaithful (at least 80%) |
+
+These thresholds were fixed before the judge was run on anything. The judge is accepted only if the agreement rule **and** the
+controls pass. The judge prompt itself was not changed after seeing the labels.
+
+**First calibration run on Groq `openai/gpt-oss-120b` (judge prompt `0b4b8425`), and a bug found in my own controls.**
+Agreement with the hand labels passed (correctness 25/30 = 0.83, faithfulness 27/30 = 0.90; the judge was never more lenient
+than the human, 5 times stricter). Controls: swap 29/30, number-not-correct 17/19, **number-flagged-unfaithful 15/19 (need
+16)**, unsupported claim 30/30. Reading the five controls that slipped through showed that four were not real misses: the
+number-change builder had altered citation markers (`[2]` -> `[9]`) and a plan version (`3.0` -> `10.0`), which are not facts, so
+nothing false had been stated. That is a bug in the control, not in the judge. It was fixed after seeing the results, and
+that must be stated next to any number: the builder now changes only a number that is a stated fact (not inside `[...]`, not
+part of a decimal or version, present in both the reference and the cited excerpts), and the control ids carry a hash so old
+and new controls are never mixed. The judge prompt was not changed. The fifth slipped control (a swapped answer about
+ICICI's 30-day free look graded correct for a Niva Bupa question, because the facts match) is a genuine, small miss: the judge
+does not check the insurer.
+The disagreement reasons also show where the judge is stricter than the human: q007 asked about a small town and the answer gave the
+small-town rule, but the reference also lists the large-town rule, so the judge said "partial". Two disagreements may be human
+errors: q066 (the judge says the answer gave the wrong zone for Noida, contradicting the excerpt) is to be re-read by the
+labeller; if a label changes, both the original and revised labels are reported.
+
+**Calibration result: judge v1 accepted** (Groq `openai/gpt-oss-120b`, prompt `0b4b8425`, 30 hand-labelled answers).
+After the control builder was fixed, with q066 relabelled (see below):
+
+| Check | Result | Needed |
+|---|---|---|
+| agreement on correctness | 26/30 = 0.87 (95% range 0.70-0.95), kappa 0.44 | 0.80 |
+| agreement on faithfulness | 28/30 = 0.93 (0.79-0.98), kappa 0.47 | 0.85 |
+| judge more lenient minus more strict | 0 minus 4 | at most 3 |
+| swap controls not graded correct | 29/30 | 0.90 |
+| number-change not graded correct / flagged unfaithful | 15/15 / 15/15 | 0.80 each |
+| unsupported claim flagged unfaithful | 30/30 | 0.80 |
+
+Honest footnotes: (1) q066 was relabelled from `correct`/`yes` to `partial`/`no` after the judge pointed out the answer
+said "Noida Zone 6" where the excerpt says Zone 2, a checkable factual error. The original labels were overwritten and not
+kept, but the first run on the original labels is on record above: correctness 25/30 = 0.83 and faithfulness 27/30 = 0.90, which
+also met the agreement thresholds. (2) The controls were fixed after seeing their first results (see the previous paragraph). (3) 15
+number controls instead of 19, because the stricter builder found fewer real fact numbers. (4) 30 labels is a small
+sample and nearly all one class, so the ranges above are wide.
+
+**Known quirks of this judge, stated next to every number it produces.**
+1. It grades against the whole reference, so it can mark an answer `partial` for leaving out a fact the question did not
+   ask for (q007: a small-town question answered correctly, but the reference also gives the large-town rule). It is
+   stricter than a human, never more lenient (0 of 30), so its "correct" rate is a lower bound.
+2. It sees only the cited excerpts, so "the excerpts do not mention X" sentences are flagged unfaithful (q052, q105).
+3. It does not check that the answer is about the right insurer when the facts happen to match (one swap control, q003).
+If the judge is later changed to fix these (for example showing it all five excerpts), that is prompt v2 and needs fresh
+labels, because these 30 would then have been used to tune it.
+
+**Judge model, free-tier option that fits in one session: Groq `openai/gpt-oss-120b`** (`--provider groq`, key `GROQ_API_KEY`).
+OpenRouter's free tier allows 50 requests per day (about 3 days for the calibration run). Groq's free tier is listed at about 1,000
+requests per day per model but only about 8,000 tokens per minute for this model, so the run is limited by tokens, not requests:
+use `--pause 12` (roughly 5 calls a minute, about 20 to 25 minutes for 100 calls). gpt-oss-120b is OpenAI's open-weight model,
+so it is a different vendor from the Gemini answerer. Limits come from a third-party summary of Groq's documentation, not
+tested live. Same-vendor fallback (weaker independence, must be stated next to results): a larger Gemini model than the answerer.
+
+**Judge model: `nvidia/nemotron-3-ultra-550b-a55b` via OpenRouter** (`--provider openrouter`, key `OPENROUTER_API_KEY`).
+Chosen because it is a different vendor from the answerer (Google), a large reasoning model, and has a free variant. Things to
+know: (1) the free variant logs prompts for NVIDIA (fine here: public policy text only); (2) free limits are 20 requests per
+minute and 50 per day unless at least about 10 credits have been bought (then 1,000 per day), and the calibration run needs
+roughly 100 calls, so use `--pause 4` and expect to resume over two days, or buy credits; (3) it is a reasoning model, so give
+it a large `--max-tokens` (16000) or replies get cut off; (4) pin the dated variant if the page lists one, so the judge cannot
+change under us. Limits were read from OpenRouter's documentation; not tested live here.
+
 **Rule fixed before any label existed:** use the judge on the full set only if exact agreement on `correct` is at least 0.80, on
 `faithful` at least 0.85, and the judge is not more lenient than you on net by more than 3 answers. The agreement range (Wilson 95%)
 is printed; with 30 labels it is wide, so it is evidence and not proof. If it fails, the judge prompt is changed as a new version
@@ -913,7 +1020,8 @@ python src/rag/make_label_sheet.py --answers data/eval/answers/dev_v1_retrieved.
 export ANTHROPIC_API_KEY=...     # or GEMINI_API_KEY with a different Gemini model than the answerer
 python src/rag/judge_answers.py --answers data/eval/answers/dev_v1_retrieved.jsonl --contexts data/eval/contexts/dev_top5.jsonl \
   --golden data/eval/golden_set.jsonl --provider anthropic --model <judge model id> \
-  --labels data/eval/labels/dev_v1_to_label.csv --out data/eval/judge/dev_v1_retrieved_calib.jsonl
+  --labels data/eval/labels/dev_v1_to_label.csv --controls --max-tokens 16000 --pause 4 \
+  --out data/eval/judge/dev_v1_retrieved_calib.jsonl
 ```
 Tested here: selection (deterministic, stratified, never overwrites your sheet), judge prompt and parser, agreement maths
 (kappa, ranges, the pass rule), refusal when judge = answerer, resume. Not tested here: live judge calls.
