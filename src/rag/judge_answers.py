@@ -214,8 +214,10 @@ def quality_table(recs, answers, judged):
         d = answers.get(r["id"])
         if d is None:
             continue
-        p, base = d["parsed"], {"id": r["id"], "type": r["type"], "language": r["language"], "answerable": bool(r["gold_chunks"])}
-        if not r["gold_chunks"]:
+        part = r["type"] == "partial"      # partly answerable: reported on its own, not in the headline "answerable" numbers
+        p, base = d["parsed"], {"id": r["id"], "type": r["type"], "language": r["language"], "partial": part,
+                                "answerable": bool(r["gold_chunks"]) and not part}
+        if not r["gold_chunks"] and not part:
             rows.append({**base, "outcome": "correct" if p["abstain"] else "wrong", "faithful": None, "how": "rule"})
         elif not p["parse_ok"] or p["abstain"]:
             rows.append({**base, "outcome": "wrong", "faithful": None, "how": "rule (abstained)" if p["abstain"] else "rule (unparseable)"})
@@ -234,13 +236,17 @@ def print_quality(rows, unjudged, label):
         return f"{k}/{n} = {k / n:.2f}  (95% range {lo:.2f}-{hi:.2f})" if n else "n/a"
     print(f"\nanswer quality, {label}: {len(rows)} questions" + (f"  ({unjudged} left out: judge reply unusable)" if unjudged else ""))
     ans = [r for r in rows if r["answerable"]]
-    trap = [r for r in rows if not r["answerable"]]
+    part = [r for r in rows if r.get("partial")]
+    trap = [r for r in rows if not r["answerable"] and not r.get("partial")]
     given = [r for r in ans if r["how"] == "judge"]
     print(f"  answerable questions, graded correct         {share(ans, lambda r: r['outcome'] == 'correct')}")
     print(f"  answerable questions, correct or partial     {share(ans, lambda r: r['outcome'] != 'wrong')}")
     print(f"  ...of the answers actually given, correct    {share(given, lambda r: r['outcome'] == 'correct')}")
     print(f"  ...of the answers actually given, faithful   {share(given, lambda r: r['faithful'])}")
     print(f"  trap questions answered correctly (abstained) {share(trap, lambda r: r['outcome'] == 'correct')}")
+    if part:
+        print(f"  partly answerable, graded correct            {share(part, lambda r: r['outcome'] == 'correct')}")
+        print(f"  partly answerable, flat abstain (a miss)     {share(part, lambda r: r['how'].startswith('rule (abstained)'))}")
     for key in ("language", "type"):
         print(f"  by {key}  (answerable, graded correct):")
         for v in sorted({r[key] for r in ans}):

@@ -218,8 +218,9 @@ def score(rec, shown, parsed):
     gold = set(rec["gold_chunks"])
     ids = [c["chunk_id"] for c in shown]
     cited = {ids[n - 1] for n in parsed["citations"]}
-    answerable = bool(gold)
-    s = {"id": rec["id"], "type": rec["type"], "language": rec["language"], "answerable": answerable,
+    partial = rec["type"] == "partial"        # only part of the question is answered by the corpus; kept out of the headline "answerable" numbers
+    answerable = bool(gold) and not partial
+    s = {"id": rec["id"], "type": rec["type"], "language": rec["language"], "answerable": answerable, "partial": partial,
          "abstained": parsed["abstain"], "parse_ok": parsed["parse_ok"],
          "n_cited": len(parsed["citations"]), "n_bad_citations": len(parsed["bad_citations"]),
          "context_has_gold": bool(gold & set(ids)) if answerable else None,
@@ -236,12 +237,14 @@ def _rate(xs):
 
 
 def summarise(scores):
-    trap = [s for s in scores if not s["answerable"]]
+    part = [s for s in scores if s.get("partial")]
+    trap = [s for s in scores if not s["answerable"] and not s.get("partial")]
     ans = [s for s in scores if s["answerable"]]
     shown = [s for s in ans if s["context_has_gold"]]
     nab = [s for s in ans if not s["abstained"]]
     return {
-        "n": len(scores), "n_trap": len(trap), "n_answerable": len(ans),
+        "n": len(scores), "n_trap": len(trap), "n_answerable": len(ans), "n_partial": len(part),
+        "partial_abstained": _rate([s["abstained"] for s in part]),               # a flat abstain on a partly answerable question is a miss
         "abstain_on_trap": _rate([s["abstained"] for s in trap]),                # want 1.0
         "false_abstain_all": _rate([s["abstained"] for s in ans]),               # want 0.0
         "false_abstain_gold_shown": _rate([s["abstained"] for s in shown]),      # want 0.0 (retrieval cannot be blamed)
@@ -259,7 +262,7 @@ def print_summary(label, summ):
     def f(k):
         v, n = summ[k]
         return "   n/a" if v is None else f"{v:6.2f} (of {n})"
-    print(f"\n{label}: {summ['n']} questions ({summ['n_answerable']} answerable, {summ['n_trap']} trap)")
+    print(f"\n{label}: {summ['n']} questions ({summ['n_answerable']} answerable, {summ['n_partial']} partly answerable, {summ['n_trap']} trap)")
     for k, what in [("abstain_on_trap", "abstained on trap questions        (want 1.00)"),
                     ("false_abstain_all", "abstained on answerable questions  (want 0.00)"),
                     ("false_abstain_gold_shown", "  ...when the gold chunk was shown  (want 0.00)"),
@@ -271,6 +274,8 @@ def print_summary(label, summ):
                     ("cite_full", "cited ALL gold chunks (answerable)  "),
                     ("context_has_gold", "gold chunk was in the context        ")]:
         print(f"  {what} {f(k)}")
+    if summ.get("n_partial"):
+        print(f"  abstained on partly answerable questions (want low; quality is judged) {f('partial_abstained')}")
 
 
 # ---------------------------------------------------------------- main
@@ -363,9 +368,9 @@ def main(argv=None, sleep=time.sleep):
         for s in scores:
             by[s["language"]].append(s)
         for lang, ss in sorted(by.items()):
-            ans = [s for s in ss if s["answerable"]]
+            ans = [s for s in ss if s["answerable"]]  # partly answerable questions are reported separately
             print(f"  {lang:<9} n={len(ss):<3} false-abstain {_rate([s['abstained'] for s in ans])[0] or 0:.2f}   "
-                  f"trap abstain {_rate([s['abstained'] for s in ss if not s['answerable']])[0] or 0:.2f}")
+                  f"trap abstain {_rate([s['abstained'] for s in ss if not s['answerable'] and not s.get('partial')])[0] or 0:.2f}")
         ms = [d["ms"] for d in done.values()]
         print(f"  mean {sum(ms) / len(ms):.0f} ms per answer")
     if a.show:

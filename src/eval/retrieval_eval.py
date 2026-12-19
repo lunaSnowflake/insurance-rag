@@ -47,7 +47,7 @@ STOP = set("a an the of to in is are was be and or for on at by with as it its t
 from _progress import progress  # noqa: E402  (optional tqdm bars; no-op without tqdm)
 
 KS = (1, 3, 5, 10)
-VERSION = "r9-2026-12-11 (one-run phases, OOM auto-fallback, --per-question, --rewrites, progress bars)"
+VERSION = "r10-2026-12-13 (one-run phases, OOM auto-fallback, --per-question, --rewrites, progress bars, raw-PDF baseline set)"
 
 
 def load_chunks(paths):
@@ -89,6 +89,82 @@ def fixed_units(rows, size=512, overlap=0.10, hit_frac=0.5):
             if i + size >= len(toks):
                 break
     return units
+
+
+# ---------------------------------------------------------------- raw-PDF baseline ("naive RAG" chunking)
+SHINGLE = 5
+
+
+def extract_pdf_text(path):
+    """Plain page-by-page text with the first PDF library that is installed (pypdf, then pdfplumber, then PyMuPDF).
+    Deliberately naive: no header/footer removal, no table handling, no clause structure. Returns (backend, text)."""
+    try:
+        import pypdf
+        return "pypdf", "\n\n".join((pg.extract_text() or "") for pg in pypdf.PdfReader(str(path)).pages)
+    except ImportError:
+        pass
+    try:
+        import pdfplumber
+        with pdfplumber.open(str(path)) as pdf:
+            return "pdfplumber", "\n\n".join((pg.extract_text() or "") for pg in pdf.pages)
+    except ImportError:
+        pass
+    try:
+        import fitz
+        return "pymupdf", "\n\n".join(pg.get_text() for pg in fitz.open(str(path)))
+    except ImportError:
+        raise SystemExit("raw-PDF baseline needs pypdf, pdfplumber or PyMuPDF installed")
+
+
+def read_sources(path):
+    """doc_id -> local_path from data/raw/sources.csv"""
+    with open(path, newline="", encoding="utf-8") as f:
+        return {r["doc_id"]: r["local_path"] for r in csv.DictReader(f)}
+
+
+def _shingles(text, n=SHINGLE):
+    w = WORD.findall(text.lower())
+    n = max(1, min(n, len(w)))
+    return {tuple(w[i:i + n]) for i in range(len(w) - n + 1)}
+
+
+def raw_units(rows, doc_texts, size=512, overlap=0.10, hit_frac=0.5):
+    """Fixed token windows over RAW PDF text (not our cleaned chunk text). Because the raw text has different characters
+    and boundaries from our clause chunks, a window covers a gold clause chunk G when they share enough 5-word runs:
+    shared >= hit_frac * min(|runs in G|, |runs in window|). Same 50% rule as fixed_units, measured on words not offsets.
+    Returns (units, report) where report[doc] = (clause chunks, chunks that some window covers, mean share of each
+    chunk's 5-word runs found anywhere in the raw text). A chunk no window covers can never count as a hit."""
+    by_doc = defaultdict(list)
+    for r in rows:
+        by_doc[r["doc_id"]].append(r)
+    units, report = [], {}
+    for doc, rs in by_doc.items():
+        text = doc_texts[doc]
+        toks = [(m.start(), m.end()) for m in TOK.finditer(text)]
+        step = max(1, int(size * (1 - overlap)))
+        wins = []
+        for k, i in enumerate(range(0, len(toks), step)):
+            win = toks[i:i + size]
+            a, b = win[0][0], win[-1][1]
+            wins.append((k, text[a:b]))
+            if i + size >= len(toks):
+                break
+        wsh = [_shingles(t) for _, t in wins]
+        allsh = set().union(*wsh) if wsh else set()
+        covered, found = set(), []
+        cover = [dict() for _ in wins]
+        for r in rs:
+            g = _shingles(r["text"])
+            found.append(len(g & allsh) / len(g) if g else 0.0)
+            for j, w in enumerate(wsh):
+                ov = len(g & w)
+                if ov and ov >= hit_frac * min(len(g), len(w)):
+                    cover[j][r["chunk_id"]] = 1.0
+                    covered.add(r["chunk_id"])
+        for (k, t), cv in zip(wins, cover):
+            units.append(dict(id=f"{doc}:raw#{k}", doc=doc, text=t, etext=t, spans=cv))
+        report[doc] = (len(rs), len(covered), sum(found) / len(found) if found else 0.0)
+    return units, report
 
 
 def tokenize(s):
@@ -546,7 +622,10 @@ def main(argv=None):
     ap.add_argument("--overlap", type=float, default=0.10)
     ap.add_argument("--retrievers", nargs="+", default=["bm25"], choices=["bm25", "dense", "hybrid"])
     ap.add_argument("--embedder", default="bge-m3", choices=["bge-m3", "hash"])
-    ap.add_argument("--sets", nargs="+", default=["clause", "fixed"], choices=["clause", "fixed"])
+    ap.add_argument("--sets", nargs="+", default=["clause", "fixed"], choices=["clause", "fixed", "raw"],
+                    help="clause = our chunks; fixed = our text cut into windows; raw = windows over raw PDF text (naive baseline)")
+    ap.add_argument("--pdf-root", type=Path, default=Path("data/raw"), help="folder the sources.csv local_path values are relative to")
+    ap.add_argument("--sources", type=Path, default=Path("data/raw/sources.csv"))
     ap.add_argument("--scope", action="store_true", help="add insurer-scoped rows (+scope)")
     ap.add_argument("--rerank", nargs="+", type=int, default=[], metavar="POOL",
                     help="add hybrid+rerank rows with these candidate pool sizes, e.g. --rerank 20 50")
@@ -595,6 +674,20 @@ def main(argv=None):
     ce = HashCrossEncoder() if a.reranker == "hash" else CrossEncoder(a.rerank_device, a.rerank_max_len, a.rerank_batch)
     all_sets = {"clause": ("clause", clause_units(rows), a.embed_field),
                 "fixed": (f"fixed{a.size}", fixed_units(rows, a.size, a.overlap), "text")}
+    if "raw" in a.sets:
+        src = read_sources(a.sources)
+        texts_by_doc, backend = {}, None
+        for d in sorted({r["doc_id"] for r in rows}):
+            if d not in src or not (a.pdf_root / src[d]).is_file():
+                raise SystemExit(f"raw baseline: no PDF for doc_id {d!r} under {a.pdf_root} (see {a.sources})")
+            backend, texts_by_doc[d] = extract_pdf_text(a.pdf_root / src[d])
+        runits, rep_ = raw_units(rows, texts_by_doc, a.size, a.overlap)
+        print(f"raw PDF text via {backend}: {len(runits)} windows of {a.size} tokens")
+        for d, (n, cov, share) in sorted(rep_.items()):
+            print(f"  {d}: {cov}/{n} clause chunks are covered by some window; on average {share:.0%} of a chunk's "
+                  "5-word runs appear in the raw text" + ("   <-- LOW: text extraction differs a lot, read the README caveat"
+                                                         if cov / n < 0.9 or share < 0.8 else ""))
+        all_sets["raw"] = (f"raw{a.size}", runits, "text")
     sets = [all_sets[n] for n in a.sets]
     need_bm = bool({"bm25", "hybrid"} & set(a.retrievers)) or bool(a.rerank)
     need_de = bool({"dense", "hybrid"} & set(a.retrievers)) or bool(a.rerank)

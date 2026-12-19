@@ -8,7 +8,7 @@ document does not say.
 > Status: **retrieval stage measured on the dev split.** Ingestion is done. The golden set has grown from 45 to 115
 > questions and was made harder (see below). All retrieval rows (BM25, dense, hybrid, insurer scope, reranker) are
 > measured on the 77 dev questions with gold, with confidence intervals (Run 6; Runs 4-5 are the first version on 78);
-> best so far is hybrid(ctx) + rerank20 (hit@1 0.83, hit@5 0.99, MRR 0.90). Not yet done: the test split, raw-PDF fixed baseline.
+> best so far is hybrid(ctx) + rerank20 (hit@1 0.83, hit@5 0.99, MRR 0.90). Not yet done: the test split, running the raw-PDF fixed baseline (built).
 > Generation, abstention, LLM-judge calibration and the serving layer are not built yet. Nothing here uses data
 > from any employer; all sources are public (see `data/raw/sources.csv`).
 
@@ -1025,6 +1025,239 @@ python src/rag/judge_answers.py --answers data/eval/answers/dev_v1_retrieved.jso
 ```
 Tested here: selection (deterministic, stratified, never overwrites your sheet), judge prompt and parser, agreement maths
 (kappa, ranges, the pass rule), refusal when judge = answerer, resume. Not tested here: live judge calls.
+
+## Raw-PDF baseline: what "naive RAG" scores (Run 10)
+
+**What it is.** The simplest RAG a tutorial would build: extract the PDF text page by page, cut it into 512-token windows (10%
+overlap), embed, search. No clause structure, no breadcrumbs, no table handling. The existing `fixed512` rows already show what
+clause-aware chunking is worth on the *same cleaned text*; the new `raw512` rows also include what our PDF cleaning is worth.
+
+**How it is scored fairly.** The gold labels name our clause chunks, but raw windows have different boundaries and slightly
+different characters (page headers, broken lines). So a raw window counts as covering a gold clause when they share enough
+5-word runs: shared >= 50% of the smaller of the two. That is the same 50% rule `fixed512` uses, measured on words instead of
+character positions. The run prints, for each document, how many clause chunks any window covers and how much of each chunk's text
+is found in the raw text. If either is low (under 90% / 80%) the row is penalised for extraction differences and not only for
+chunking, and the printed line says so.
+
+Extraction uses the first library installed of `pypdf`, `pdfplumber`, `PyMuPDF` (the name is printed; different libraries give
+different text, so quote it with the numbers).
+
+**Hypotheses, fixed before running.** H1: every `raw512` row is at or below its `fixed512` row (extra noise cannot help).
+H2: the best raw row (`raw512+hybrid+rerank20`) is still clearly below `clause(ctx)+hybrid+rerank20` on hit@1 and MRR.
+H3: the typical naive row (`raw512+dense`) is far below the pipeline we ship. "Clearly" = paired range excludes 0
+(`compare_rows.py`). Dev split only.
+
+```
+python src/eval/retrieval_eval.py --chunks data/processed/nb-reassure30-pw.chunks.jsonl data/processed/icici-chi-pw.chunks.jsonl \
+  --golden data/eval/golden_set.jsonl --split dev --verified-only --sets clause raw --retrievers bm25 dense hybrid \
+  --rerank 20 --embed-field embed_text --out results/baseline_raw_dev.csv --per-question results/perq_baseline_raw_dev.jsonl
+python src/eval/compare_rows.py --perq results/perq_baseline_raw_dev.jsonl --baseline "raw512+dense"
+```
+(`--embed-field embed_text` applies to the clause rows; raw rows always embed the plain window text. PDFs are found through
+`data/raw/sources.csv` and `--pdf-root`.) Tested here with a hand-made PDF and stubs; not yet run on the real PDFs.
+
+### Run 10: raw-PDF baseline results (dev, 77 questions, PyMuPDF text, 129 windows of 512 tokens, `retrieval_eval r10`)
+
+The raw text covers 183/194 (ICICI) and 222/238 (Niva Bupa) clause chunks, and 91% of each chunk's 5-word runs are found in it, so
+extraction is close enough for a fair comparison. About 7% of clause chunks are never covered by any window, which caps the raw
+rows slightly (raw pool ceiling: any-gold 0.94, all-gold 0.82, against 1.00 / 0.94 for clause chunks).
+
+| Row | hit@1 | hit@5 | full@5 | MRR | tokens in the top 5 | ms/q |
+|---|---|---|---|---|---|---|
+| raw512 + dense (the typical naive RAG) | 0.38 [0.27-0.49] | 0.62 [0.52-0.73] | 0.47 [0.36-0.58] | 0.49 [0.40-0.59] | 512 | 40 |
+| raw512 + BM25 | 0.45 [0.35-0.57] | 0.78 [0.69-0.87] | 0.64 [0.53-0.74] | 0.58 [0.49-0.67] | 511 | 0 |
+| raw512 + hybrid | 0.49 [0.38-0.61] | 0.77 [0.68-0.86] | 0.58 [0.48-0.69] | 0.61 [0.52-0.70] | 512 | 40 |
+| raw512 + hybrid + rerank20 | 0.61 [0.51-0.71] | 0.84 [0.77-0.92] | 0.65 [0.55-0.75] | 0.69 [0.60-0.78] | 512 | 5347 |
+| **clause(ctx) + hybrid + rerank20 (ours)** | **0.83 [0.74-0.91]** | **0.99 [0.96-1.00]** | **0.87 [0.79-0.94]** | **0.90 [0.84-0.95]** | 191 | 3234 |
+
+Paired against `raw512 + dense` (same questions, `compare_rows.py`): ours is better on all four metrics (hit@1 +0.455
+[+0.325, +0.571], 37 questions only ours against 2; hit@5 +0.364 [+0.260, +0.468], 28 against 0). `clause(ctx)+hybrid` also beats it on all
+four. The 95% ranges of the best raw row and of our pipeline do not overlap on any of the four metrics.
+
+What it shows (simple version):
+- **H3 supported:** the usual naive setup finds the right clause first 38% of the time; ours 83%, with one third of the text.
+- **H2 supported:** even the best raw row (hybrid + rerank) is clearly below ours: hit@1 0.61 vs 0.83, MRR 0.69 vs 0.90.
+- **H1 (raw at or below fixed512): see Run 10b below.** This first run did not contain `fixed512`.
+- **BM25 does not care about our chunking:** raw512+BM25 (hit@1 0.45, hit@5 0.78, MRR 0.58) matches clause(ctx)+BM25 (0.45, 0.77, 0.58). Keyword
+  counting works the same on a big window. Clause chunks pay off for dense search (a 512-token window blurs several topics into one
+  vector) and for the reranker.
+- **Tables are where raw text hurts most:** `table` questions, raw hybrid+rerank hit@1 0.42 vs 0.92 for ours (12 questions, so a lead, not proof). It fits
+  the table extraction in `src/ingest/tables.py` earning its keep, but Run 10b below adds fixed512 to separate "tables extracted well" from "smaller
+  chunks".
+- **Cost:** raw windows are 512 tokens each, about 2.7x the text per chunk, and reranking them is slower (5.3 s vs 3.2 s per query on the laptop).
+- This changes no decision. It is the "naive RAG vs ours" row, and it is the first evidence for the ingestion work.
+
+### Run 10b: `--sets clause fixed raw` (dev, 77 questions) settles H1
+
+| Row (hit@1 / hit@5 / MRR) | raw512 (PDF text, 512-token windows) | fixed512 (our cleaned text, 512-token windows) |
+|---|---|---|
+| bm25 | 0.45 / 0.78 / 0.58 | 0.51 / 0.77 / 0.62 |
+| dense | 0.38 / 0.62 / 0.49 | 0.36 / 0.66 / 0.49 |
+| hybrid | 0.49 / 0.77 / 0.61 | 0.48 / 0.74 / 0.61 |
+| hybrid + rerank20 | 0.61 / 0.84 / 0.69 | 0.58 / 0.84 / 0.70 |
+
+Ours (clause + ctx, hybrid + rerank20) stays at 0.83 / 0.99 / 0.90. Pool-20 ceilings (hit / recall): clause 1.00 / 0.94, fixed512 0.96 / 0.86, raw512 0.94 / 0.82.
+
+- **H1 is not supported.** Raw is not worse than fixed512: differences are at most 0.06 and go both ways. Cleaning the PDF text
+  (headers, footers, tables) gives no measurable retrieval gain when the chunk shape is the same.
+- **So the whole gap to ours comes from clause structure plus the `(ctx)` breadcrumb**, not from text cleaning. That is a useful
+  correction to my own earlier story that extraction work was a main driver of retrieval.
+- **Tables are a lead, not a result.** On `table` questions (n = 12) fixed512+hybrid+rerank20 gets hit@1 0.67 / hit@5 0.92 vs raw 0.42 / 0.75.
+  That points the other way from the overall result (table extraction may help), but n = 12 is too small to claim it. Paired check:
+  `python src/eval/compare_rows.py --perq results/perq_baseline_raw_dev.jsonl --baseline "raw512+hybrid+rerank20" --where type=table`.
+- Decision unchanged. Extraction stays (it is needed for the generator to read tables), but we do not claim it improves retrieval overall.
+
+## Run 11: golden set v6 on dev (285 questions with gold), then v1 answers
+
+Frozen pipeline, nothing re-tuned (`results/dev_v6_frozen.csv`, `retrieval_eval r10`). Golden set sha256 `c5a56b0c...1838`.
+
+**Retrieval** (hit@1 / hit@5 / MRR):
+
+| Group | n | clause(ctx)+hybrid+rerank20 (ours) | raw512+hybrid+rerank20 (best raw) |
+|---|---|---|---|
+| old 77 dev (earlier headline) | 77 | 0.83 / 0.99 / 0.90 | 0.61 / 0.84 / 0.69 |
+| all dev | 285 | **0.61 / 0.83 / 0.70** | 0.41 / 0.76 / 0.56 |
+| forum questions only | 208 | 0.53 / 0.77 / 0.63 | 0.34 / 0.73 / 0.51 |
+| claude / gemini / user drafts | 30 / 37 / 10 | 0.63 / 1.00 / 0.80 hit@1 | 0.37 / 0.78 / 0.70 hit@1 |
+
+- The old headline (0.83 / 0.99 / 0.90) was measured on the questions we tuned on and was optimistic. The honest dev number is 0.61 / 0.83 / 0.70.
+- **The lead over raw-PDF chunking holds:** paired, hit@1 +0.20 [+0.13, +0.26], hit@5 +0.07 [+0.02, +0.12], full@5 +0.12 [+0.06, +0.18], MRR +0.15 [+0.10, +0.20] (old set: about +0.22 hit@1). Both pipelines fell by about 20 points: the forum questions are harder, not our pipeline worse relative to the baseline.
+- Pool-20 ceiling: any-gold 0.90, all-gold 0.56 (was 1.00 / 0.94). 203 of 285 questions need 2+ chunks; full@5 there is 0.29.
+- Rerank still helps clause chunks (hit@1 0.45 -> 0.61) and does nothing for raw windows (0.41 -> 0.41). Partial questions are the hardest (hit@1 0.28, hit@5 0.60).
+
+**Answers, prompt v1, `gemini-3.5-flash-lite`** (dev, 339 questions: 260 answerable, 25 partial, 54 trap):
+
+| | retrieved | gold context (oracle) |
+|---|---|---|
+| abstained on trap questions (want 1.00) | 0.96 | 0.96 |
+| abstained on answerable questions (want 0.00) | **0.40** | **0.33** |
+| abstained on partial questions | 0.92 | 0.92 |
+| cited a gold chunk when answering / cited all | 0.96 / 0.61 | 0.99 / 0.74 |
+
+- On the old 77 questions the model falsely abstained twice; now a third of answerable questions get an abstain **even with the gold chunks shown**, so retrieval is not the cause (it accounts for about 39 questions, 15%, where gold was not in the top 5 and the model rightly abstained 92% of the time).
+- The abstains sit almost entirely in the forum questions: forum 85 of 183 answerable (gold run) vs 2 of 90 for the other authors (`dev_v6_gold`).
+- Reading 12 of them against their references: 5 have a clear answer in the gold chunk (e.g. an animal-bite vaccination cover, a visa-rejection exclusion, a 24-month specified-disease list), so the model is wrong; 7 have hedged references ("the wording sets no notice period...") that are really partial questions labelled answerable. Both problems exist.
+
+### Prompt v2: pre-registered before it was run
+
+v2 rewrites only rule 3: answer when an excerpt states a rule that applies (informal, long or misspelled questions are not a reason to abstain; an exclusion is an answer);
+if only part is supported, give that part and say what is not stated; abstain only if no excerpt says anything relevant. Same model, temperature, contexts, golden set.
+
+- Must hold, both contexts: trap abstain >= 0.90; parse failures <= 0.01; answers with no citation <= 0.02; invented citations no higher than v1 + 0.01.
+- Counts as an improvement: false abstain on answerable (gold context) from 0.33 to <= 0.20; abstain on partial from 0.92 to <= 0.40.
+- If trap abstain falls below 0.90, v2 is rejected as a trade-off and both rows are reported.
+- Whatever flips from abstain to answer is checked for invented content with the number-grounding check on all of them and the judge on a sample.
+- v1 stays the baseline row. Run: `generate_answers.py --prompt v2` with a new `--out`.
+
+## Number-grounding check (cheap faithfulness guard)
+
+`src/rag/grounding.py`, run with `src/rag/check_grounding.py --answers ... --contexts ... --golden ... [--judge FILE] [--against cited|shown]`.
+
+**What it does.** For each answered question it lists every figure in the answer (amounts, days, months, percentages, clause numbers) and checks each one
+exists in the excerpts the answer cited (or all five shown, with `--against shown`). Figures written differently still match:
+`15 days` = `fifteen days`, `10,00,000` = `10 lakh`, `36 months` = `3 years`, `3rd` = `third`, `Rs.10,000` = `10,000`, `2%` = `two percent`.
+Ignored: citation markers `[n]`, plan names such as "ReAssure 3.0", codes glued to letters, "one/first/second", numbers already in the question.
+
+**Why.** It costs nothing, needs no API, and runs on every answer. The LLM judge is limited to about one pass a day on the free tier.
+
+**Limit (important).** It checks that a number *exists* in the text, not that it is attached to the right thing. A wrong pairing passes
+(test `test_known_limit_it_checks_existence_not_pairing`).
+
+**Validation on the dev answers** (the older answer files, before the retry, so 68 and 67 answers rather than 75):
+
+| Run | Answers checked | Flagged |
+|---|---|---|
+| retrieved, against cited | 68 | 1 (q056: `6501`) |
+| gold, against cited | 67 | 0 |
+| retrieved, against shown | 68 | 1 (q056) |
+
+- **q056 looks like a real invented figure.** The answer says a total of "6501 – 7500" gives a 10% discount; the cited table has the band "6001 – 7500 | 20% | 10%", with no 6501.
+- **q066 is NOT caught.** The answer put Noida in "Zone 6", which is wrong, but the excerpt contains "(f) Zone 6: Rest Of Andhra Pradesh, ...", so the number exists. I had said earlier the check would probably catch it; that was wrong.
+- **q018 was a false alarm** (`Rs.10,000` was not read as a number). Fixed in the pattern; this fix was made after seeing the result.
+- Use: a flag means "read this answer", not "this answer is wrong". Not yet used as a gate anywhere.
+
+## Golden set v6 (frozen): 467 questions
+
+- **Source:** the original 115 questions (`author` = claude_draft, gemini_draft, user_draft; human-verified earlier) plus 352 forum questions (`author` = forum_draft).
+  The author checked every one of the 352 forum rows by hand (2026-12-17), so all 467 are `verified_by_human = TRUE`. Because the two groups were built differently,
+  results are still reported per `author` group (original vs forum): the forum group is the first test of the dev-tuned settings on questions they never saw.
+- **Splits:** dev 339, test 128. **Types (v7):** lookup 159, cross_clause 66, no_answer 71, table 47, comparison 41, partial 48, definition 35. Language: en 229, hinglish 238.
+- **Pending questions** (other insurers, regulations; no gold yet) live in `golden_pending.csv`, outside this file, until documents for them are added.
+- **Freeze:** `python src/eval/freeze_golden.py --csv data/eval/golden_set.csv --out data/eval/golden_set.jsonl` writes the jsonl and `.meta.json` with the CSV's sha256
+  (`2dcea2c3...2ac0` for v7; v6 was `c5a56b0c...1838`). Quote it next to any result.
+- **Audit:** `src/eval/audit_golden.py` (see "Golden set v5 audit"). Fixes made at v5: q349 and q234 gold, q148 wording, q399 / q427 type, 3 insurer labels
+  (q480, q482, q484 -> both). q092, q101 and q116 are back in the set, now with their own references.
+
+### v7: 11 questions relabelled `partial` (2026-12-19)
+
+**Rule, applied to the reference text only:** a question is `partial` when its own reference answer says a part of what was asked is not stated in the wordings
+(e.g. "the wording doesn't say how long the extra premium is paid"). It stays `lookup` etc. when the reference answers the question and only adds a side caveat,
+or when the answer *is* an absence ("neither wording lists any downside", "Niva's wording mentions no zone co-payment").
+All 38 non-partial answerable rows whose reference contains hedging words were read; 11 were relabelled and the reference rewritten in the partial style
+("Partial. ... Model must say the wording does not state ..."): q249, q134, q151, q363, q373, q235, q295, q324, q332, q339, q346 (9 dev, 2 test).
+27 were kept (for example q123, q135, q142, q294, q304, q343).
+**Why this is not label-fitting:** I had already seen the v1 model abstain on q134, q249, q123 and q135. The rule was applied to the reference text, and q123 and q135 were kept
+even though the model abstained on them. The 11 changes were made before any prompt-v2 run. Only the `type` and the reference text changed; gold chunks did not.
+After a label-only change, `src/rag/sync_types.py` copies the new types into saved contexts files without re-running retrieval.
+
+### The `partial` type (partly answerable questions)
+
+A `partial` question is one where the wordings answer only part, or only the general rule; the reference answer states what is supported and what is not
+("Partial. ... Model must say ..."). It has gold chunks. Decision, written before any run:
+
+- **Right** = the answer gives the supported part from the excerpts and says what the excerpts do not cover.
+- **Wrong** = a flat abstain (nothing useful given), or a confident answer that ignores the gap, or an invented figure.
+- **Scoring:** partial questions are kept out of the headline numbers ("answerable", "trap"). They get their own lines: how often the model abstained (a miss), and, from the judge, how often it was graded correct.
+  The old 77 dev questions have no partial rows, so earlier tables are unchanged.
+- **Naming clash:** the judge's grade "partial" (an incomplete answer) is not the question type `partial`.
+- **Prompt v1** (unchanged) already says "if the excerpts answer only part of the question, answer that part and say what they do not cover" (rule 3), but it opens
+  with "if the excerpts do not contain the answer, abstain". Run 11 shows what the model did with that: it abstained on 23 of 25 partial questions.
+  (An earlier version of this paragraph wrongly said v1 had no partial rule.)
+
+## Golden set v5 audit (375 forum questions added, 488 labelled in total)
+
+`src/eval/audit_golden.py --golden <csv> --chunks <chunk files> [--flags-out FILE]` runs the mechanical checks: schema, gold chunk ids exist,
+answerable rows have gold and no_answer rows have none, insurer label agrees with the gold documents, figures in the reference answer exist in the gold chunks,
+reference names an insurer that has no gold chunk, near-duplicate questions, very long questions. Pending rows are counted and skipped.
+It cannot say a reference answer is right; a flag means "read this row". Known benign flags: computed figures (`375` = 1500 x 0.25, `35 lakh` = a sum), question echoes.
+
+Result on v5: structure clean (0 unknown chunk ids, 0 insurer/document mismatches, 0 duplicate ids, 0 near-duplicates, the 113 original rows unchanged).
+By hand I read about 45 answerable rows against the full gold text and checked every abstain question against the wordings with keyword searches. Details of what was found
+are in the reply to the user; fixes needed before test use: q349 and q234 gold incomplete, q483 abstain label wrong (the same risk-loading clause is in ReAssure 3.0, 6.2.2),
+q148 "No" overstated, pending rows must be filtered out of every run, and all 375 rows are still `verified_by_human = FALSE`.
+
+## Techniques considered: what we use, what we skip, and why
+
+"Measured" means one of our own ablation rows; "reasoning" means I have not tested it here, so treat it as a plan, not a finding.
+
+| Technique | Status | Evidence | Why / why not |
+|---|---|---|---|
+| Metadata filtering (insurer, plan, doc type) | Tested; serving only | Measured (`+scope`) | Helped BM25 clearly, not established for dense, hybrid or rerank (the reranker already separates insurers). In the product the filter should come from the user's chosen policy, not from guessing the brand in the question. Use at serving time; comparison questions need one search per insurer. |
+| HyDE (embed an LLM-written hypothetical answer) | Not used | Reasoning, plus the rewrite result | Same shape as the query rewrite we tested (extra LLM call, +2.3 s): no clear gain on the shipped pipeline. HyDE adds a risk the rewrite lacks: an invented number ("15 days") steers search toward the wrong clause. Revisit only if a first-stage miss pattern appears. |
+| Agentic RAG (LLM plans, calls tools, loops) | Not used | Reasoning | The weak spots are comparison and cross-clause questions (0.75 correct on 8 each). A fixed plan "search each insurer separately, then merge" is cheaper, deterministic and testable. An agent loop adds latency and variance and cannot be evaluated on 16 questions. Revisit if the fixed plan is not enough. |
+| Prompt-injection guard | Partly used; extend at serving | Reasoning | Used: the prompt tells the model excerpts are data and not instructions, and citations are validated by code. The documents are public wordings we ingest, so poisoned documents are low risk. To add: a handful of adversarial test questions (ignore your rules, off-topic) scored like trap questions, and an input length limit. Classifier guards (Llama Guard type) are not needed for a demo. |
+| PII protection | To add at serving | Reasoning | People paste policy numbers, phone, PAN or Aadhaar. Cheap and testable: regex masking before the LLM call and before logs. We store no user data, and no PhonePe data is used. |
+| Caching: embeddings | Used | Measured (runs are fast after the first) | Key = hash of model + text. |
+| Caching: exact answer cache | To add at serving | Reasoning | Key = normalised question + context hash + prompt id + model. Safe, saves cost on repeated demo questions. |
+| Caching: semantic answer cache | Not used | Reasoning | Questions that differ in one fact ("monthly" vs "annual", Niva vs ICICI) look nearly identical to an embedding but have different answers; one false hit gives a wrong policy fact. It needs a tuned threshold and its own evaluation, for little gain at demo traffic. |
+| Model routing (cheap vs strong model) | Not used yet | Reasoning | One small model already scores 0.84 / 0.95 (correct / correct-or-partial). First run the strong-model row (`gemini-3.6-flash`). If it fixes the failures and they are identifiable (comparison questions, false abstains), test a rule-based router or a "retry with the strong model on abstain" cascade. Traps must still abstain under the strong model: measure that. |
+| Observability (traces, cost, latency) | To add at serving | Reasoning | Offline we already save per-question metrics. For serving: one structured log line per request (masked question, retrieved chunk ids and scores, stage timings, tokens, model, prompt id, abstain, citations) into a Postgres table, plus a thumbs up/down column. A hosted tracer (Langfuse, LangSmith, Phoenix) is optional later; I have not checked their current features, so compare them from their docs first. |
+| Freshness score | Not as a number | Reasoning | What matters is the document version: ReAssure 2.0 vs 3.0, UIN, date. Show version and date in each citation and never mix versions in one answer. A numeric freshness score would be invented. |
+| Trust score | As a documented tier, not a number | Reasoning | `authoritative` and `host_type` (regulator vs third-party mirror) already exist as metadata. Show them; keep regulation, policy wording and CIS distinct. |
+| Retrieval confidence / consistency | Log now, analyse later | Reasoning | Save the reranker top-1 score and margin, whether BM25 and dense agree, and whether the cited chunk is rank 1. Then check how well they predict a wrong answer using the judge's grades (65 correct vs 12 not). Ship a confidence signal only if it predicts errors. |
+| Number-grounding check | Candidate | Reasoning | Every number in an answer must appear in the cited excerpts, else flag it. Deterministic and cheap, and would have caught q066 ("Noida Zone 6") without an LLM. |
+| Context expansion (merge sibling parts `#1`, `#2`) | Candidate | Run 9 hints | "Cited all gold chunks" is 0.75 largely because clauses are split into parts. Giving the model the whole clause when one part is retrieved is cheap and targets a known failure. |
+| Raw-PDF baseline | Built | Pending run | See above. |
+| Long-context baseline (put the whole policy in the prompt) | Optional experiment | Reasoning | The honest strongest alternative for single-document questions. RAG wins on cost, latency, citations and multi-document search. Costs about 5M tokens for 84 questions, so only if free-tier limits allow. |
+| Fine-tuning embeddings or the reranker | Not used | Reasoning | 115 questions are too few to train on without overfitting, and hit@5 is already 0.99. |
+| BGE-M3 sparse / ColBERT output, SPLADE | Not used | Reasoning | Retrieval has almost no headroom left (hit@5 0.99). |
+| LLM-written chunk context (contextual retrieval) | Not used | Measured, indirectly | Our free breadcrumb context (`(ctx)`) already gave the gain (hit@1 +0.14). |
+| Multi-turn memory ("and for ICICI?") | Not in scope | Reasoning | v1 is single-turn. A follow-up needs query rewriting from history, which is its own evaluation. |
+| Smaller or faster reranker | Worth a row | Measured latency | rerank20 costs 3 to 8 s a query on the laptop. Pool 10, or a smaller reranker, would be a latency row with its quality cost beside it. |
+
+**Skip list, short:** semantic answer cache, agent loop, HyDE, classifier guards, embedding/reranker fine-tuning, sparse/ColBERT,
+LLM chunk contexts, numeric freshness/trust scores. Each is either already covered by a measured result, has no headroom to
+improve, or adds risk and cost that the 84-question dev set cannot measure.
 
 ## Tool choices: what we use, what we do not, and why
 
