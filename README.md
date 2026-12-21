@@ -1226,6 +1226,63 @@ By hand I read about 45 answerable rows against the full gold text and checked e
 are in the reply to the user; fixes needed before test use: q349 and q234 gold incomplete, q483 abstain label wrong (the same risk-loading clause is in ReAssure 3.0, 6.2.2),
 q148 "No" overstated, pending rows must be filtered out of every run, and all 375 rows are still `verified_by_human = FALSE`.
 
+## Run 12: prompt v2 vs v1 (dev, 339 questions, gemini-3.5-flash-lite)
+
+Same contexts, same model; only rule 3 of the prompt changed (v1 `72a9695b`, v2 `94e2ce9b`). v1 was re-scored after the v7 relabel,
+so its numbers differ slightly from the Run 11 table (gold-context false abstain 0.33 -> 0.32, partial abstain 0.92 -> 0.88).
+Counts: 251 answerable, 34 partly answerable, 54 trap.
+
+| measure (want)                          | v1 gold | v2 gold | v1 retrieved | v2 retrieved |
+|-----------------------------------------|---------|---------|--------------|--------------|
+| trap abstain (high)                     | 0.96    | 0.96    | 0.96         | 0.93         |
+| false abstain on answerable (low)       | 0.32    | 0.16    | 0.38         | 0.22         |
+| ...when gold was shown                  | 0.32    | 0.16    | 0.29         | 0.14         |
+| abstain on partly answerable (low)      | 0.88    | 0.59    | 0.91         | 0.74         |
+| invalid JSON                            | 0.00    | 0.00    | 0.01         | 0.00         |
+| uncited answers                         | 0.01    | 0.01    | 0.00         | 0.00         |
+| invented [n]                            | 0.01    | 0.01    | 0.00         | 0.00         |
+| cited a gold chunk                      | 0.99    | 0.99    | 0.96         | 0.92         |
+| cited ALL gold chunks                   | 0.74    | 0.67    | 0.61         | 0.51         |
+| false abstain, English / Hinglish       | 0.47/0.18 | 0.23/0.09 | 0.53/0.24 | 0.29/0.16 |
+| mean ms per answer                      | 5260    | 2600    | 3434         | 2569         |
+
+Against the criteria written before the run:
+- trap abstain >= 0.90 in both contexts: met (0.96, 0.93).
+- invalid JSON <= 0.01, uncited <= 0.02, invented citations <= v1 + 0.01: met.
+- gold-context false abstain <= 0.20: met (0.32 -> 0.16).
+- partial abstain <= 0.40: NOT met (0.88 -> 0.59 gold, 0.91 -> 0.74 retrieved). Better, still a miss on about 6 of 10.
+
+Reading: v2 halves false abstains without opening the trap door (retrieved trap abstain 0.96 -> 0.93, about 2 more of 54 answered).
+Costs: when the model answers more, it cites fewer of the gold chunks (cite-all 0.74 -> 0.67 gold, 0.61 -> 0.51 retrieved),
+and retrieved cite-hit falls 0.96 -> 0.92. Number grounding on v2 answers: retrieved 0 of 204 flagged; gold 2 of 225 (q140 "24 months", q253 "7"), both read by hand:
+both are false alarms. q140: the figure is in excerpt [2], which the answer cites inline, but the JSON `citations` field was left empty
+(so the check saw no cited text). q253: the model wrote `[1, 7(a)]` and the check read the 7 as a figure; `grounding.py` now treats
+`[7(a)]` as a citation marker. Neither is an invented number. None of this says the new answers are *correct*: the judge has not run on v2 yet, and answering
+more also means more chances to be wrong. Single run, one small model, so differences of a few points are not established.
+
+Repeat run of v1 on identical input (gold context, a later run): false abstain 0.32 -> 0.23, partial abstain 0.88 -> 0.82, trap 0.96 -> 0.96.
+Against the first v1 run it flips 24 abstain->answer and 2 answer->abstain, so run-to-run change at temperature 0 is large AND one-sided
+(the provider's behaviour shifted between the two runs), not symmetric noise. The comparison that counts is v2 against the *repeat* v1,
+run close in time: gold false abstain 0.23 -> 0.16, partial abstain 0.82 -> 0.59. About 9 of the 16 points of the first table were drift.
+Trap flips between runs (q257, q466) are the same kind of noise: those questions get identical input in both contexts.
+
+Flip analysis (v1 -> v2). Gold: answerable 45 to answer / 4 to abstain; partial 10 / 0; trap 0 / 0. Retrieved: answerable 40 / 1;
+partial 6 / 0; trap 2 / 0. Read by hand: with the gold chunk shown the new answers are mostly right (q060, q233, q140; 5 of 8 partial flips
+give the supported part and name the gap); the wrong ones (q094, a garbled q233) came from the retrieved run. v1 abstained on 92% of
+the 37 questions whose gold chunk was not shown (the right behaviour), v2 on 68%. The fair measure is therefore false abstain when the
+gold chunk IS shown: 0.29 -> 0.14 retrieved, 0.32 -> 0.16 gold (still to be re-based on the repeat run).
+
+Decision: keep v2 as the generation prompt for now, as an improvement of unknown size until the judge has graded the new answers and the
+repeat comparison is done. Partial handling is an open problem (0.59 vs the 0.40 target).
+
+## Several API keys
+
+If `GEMINI_API_KEY2` (up to `...5`) is set next to `GEMINI_API_KEY`, `generate_answers.py` and `judge_answers.py` use the first key
+until it hits a rate limit (HTTP 429), then switch to the next and repeat the same call; if every key is limited (often only the per-minute limit, with the day's quota left) it waits 60 s and goes round again, up to 3 rounds, before stopping; with more than one key a 429 is retried
+once on the same key instead of four times. The run prints which key is used and the end of the run lists answers per key. Only
+the last 5 characters are ever printed or saved (`key` field in each answer line); the keys themselves are never written anywhere.
+Same rule for `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`.
+
 ## Techniques considered: what we use, what we skip, and why
 
 "Measured" means one of our own ablation rows; "reasoning" means I have not tested it here, so treat it as a plan, not a finding.
@@ -1398,3 +1455,11 @@ The golden set is 115 rows (105 with gold, split 77 dev / 28 test). Ways to get 
 5. Do not tune on the 28 test questions to get more data. They are for the final run only.
 For the sizes involved: to know a 0.90 score to +/-0.05 you need about 140 scored questions; to compare two rows on the
 same questions you need far fewer, which is why step 4 comes first.
+
+(venv) sain@Sains-MacBook-Air insurance-rag % python src/rag/make_flip_sample.py --contexts data/eval/contexts/dev_v6_top5.jsonl \
+  --a data/eval/answers/dev_v6_retrieved.jsonl --b data/eval/answers/dev_v6_retrieved_p2.jsonl \
+  --golden data/eval/golden_set.jsonl \
+  --out-ids data/eval/judge/flip_ids.txt --out-partial data/eval/judge/partial_to_read.csv
+judge list: 40 new answers + 25 baseline = 65 -> data/eval/judge/flip_ids.txt
+  of the 40 new answers, gold chunk in context for 31; NOT in context for 9
+to read by hand: 9 partly answerable questions -> data/eval/judge/partial_to_read.csv

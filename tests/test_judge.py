@@ -281,3 +281,20 @@ def test_quality_table_combines_rules_and_judge(tmp_path, monkeypatch, capsys):
     how = {r["id"]: r["how"] for r in rows}
     assert how["abs"] == "rule (abstained)" and how["trap"] == "rule" and how["q00"] == "judge" and len(rows) == 10
     assert next(r for r in rows if r["id"] == "trap")["outcome"] == "wrong"
+
+
+def test_ids_file_restricts_what_is_judged(tmp_path, monkeypatch, capsys):
+    c, a, g = setup(tmp_path)
+    ids = tmp_path / "ids.txt"
+    ids.write_text("# comment\nq01\nq03\nnot_a_question\ntrap\n")
+    calls = []
+
+    def fake(model, key, prompt, **kw):
+        calls.append(prompt)
+        return '{"correct": "correct", "faithful": true, "reason": "ok"}'
+    monkeypatch.setitem(G.PROVIDERS, "echo", (fake, None))
+    J.main(["--answers", str(a), "--contexts", str(c), "--golden", str(g), "--provider", "echo", "--model", "judge-x",
+            "--ids", str(ids), "--out", str(tmp_path / "j.jsonl"), "--pause", "0"], sleep=lambda s: None)
+    out = capsys.readouterr().out
+    assert len(calls) == 2                      # q01, q03 only: the trap id has no judgeable answer, the unknown id is ignored
+    assert "--ids: 2 of 4 listed questions" in out

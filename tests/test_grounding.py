@@ -84,3 +84,11 @@ def test_cli_reports_flags_and_crosstabs_with_the_judge(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "1 of 3 answers state a number" in out and "q2: ['22']" in out
     assert "flagged by both            1  ['q2']" in out and "flagged by the judge only  1  ['q3']" in out
+
+
+def test_citation_marker_with_clause_letter_is_not_a_number():
+    # q253: "[1, 7(a)]" means excerpt 7, clause (a); the 7 is not a figure the answer states
+    ex = ["Surgical treatment waits 24 months of continuous coverage."]
+    assert G.ungrounded("The wait is 24 months of continuous coverage [1, 7(a)].", ex, "q") == []
+    assert G.ungrounded("The wait is 24 months [7(a)].", ex, "q") == []
+    assert G.ungrounded("The wait is 7 months [1].", ex, "q") != []

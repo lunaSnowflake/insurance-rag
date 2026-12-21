@@ -32,7 +32,7 @@ AMBIGUOUS_IN_ANSWER = {"one", "first", "second"}      # "one of", "first", "seco
 MONTH = {"month", "months", "mahine", "mahina"}
 YEAR = {"year", "years", "saal", "sal", "yr", "yrs"}
 
-CITE = re.compile(r"\[\s*\d+(?:\s*,\s*\d+)*\s*\]")
+CITE = re.compile(r"\[\s*\d+(?:\([a-z]\))?(?:\s*,\s*\d+(?:\([a-z]\))?)*\s*\]")   # [3], [1, 7], and [7(a)] (excerpt 7, clause (a))
 ORDINAL_DIGITS = re.compile(r"(?<![A-Za-z0-9])(\d+)(?:st|nd|rd|th)(?![A-Za-z0-9])", re.I)
 NUMBER = re.compile(r"(?<![A-Za-z0-9_])(?<!\d[.,])\d+(?:[.,]\d+)*(?![A-Za-z0-9_])")      # "Rs.10,000" is a number; the 2 in 6.2.8 is not
 WORDS = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)?")

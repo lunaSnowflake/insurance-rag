@@ -45,7 +45,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "eval"))
 import generate_answers as G  # noqa: E402
-from _env import load_env  # noqa: E402
+import rewrite_queries as _rq  # noqa: E402
+from _env import KeyPool, call_with_pool, load_env  # noqa: E402
 from _progress import progress, write  # noqa: E402
 from make_label_sheet import cited_text, judgeable  # noqa: E402
 
@@ -284,6 +285,7 @@ def main(argv=None, sleep=time.sleep):
     ap.add_argument("--provider", required=True, choices=list(G.PROVIDERS))
     ap.add_argument("--model", default=None)
     ap.add_argument("--labels", type=Path, help="your filled label sheet: judge only these answers and print agreement")
+    ap.add_argument("--ids", type=Path, help="text file, one question id per line: judge only these (see make_flip_sample.py)")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--pause", type=float, default=1.0)
     ap.add_argument("--max-tokens", type=int, default=G.MAX_TOKENS)
@@ -302,11 +304,16 @@ def main(argv=None, sleep=time.sleep):
         raise SystemExit(f"the judge ({model}) is the same model that wrote the answers; use a different one "
                          "(or --allow-same-model, which must then be stated next to the results)")
     fn, env = G.PROVIDERS[a.provider]
-    key = os.environ.get(env, "") if env else ""
-    if env and not key:
+    pool = KeyPool(env) if env else KeyPool("_NO_KEY_", {"_NO_KEY_": "x"})
+    if env and not len(pool):
         raise SystemExit(f"set {env}")
+    print(f"{a.provider}: {pool.describe()}" if env else f"{a.provider}: no key needed")
 
     items = judgeable(a.contexts, a.answers, a.golden)
+    if a.ids:
+        want = {l.strip() for l in open(a.ids, encoding="utf-8") if l.strip() and not l.startswith("#")}
+        items = [it for it in items if it["id"] in want]
+        print(f"--ids: {len(items)} of {len(want)} listed questions have a judgeable answer in {a.answers.name}")
     human = load_labels(a.labels) if a.labels else None
     if human is not None:
         if not human:
@@ -332,10 +339,11 @@ def main(argv=None, sleep=time.sleep):
     with open(a.out, "a", encoding="utf-8") as f:
         for i, it in enumerate(progress(todo, desc="judging", total=len(todo), unit="q"), 1):
             for attempt in range(1, 4):
+                _rq.KEY_TAG["tail"] = pool.tail if env else ""
                 try:
-                    raw = fn(model, key, build_prompt(it), sleep=sleep, max_tokens=a.max_tokens)
+                    raw = call_with_pool(pool, fn, model, build_prompt(it), announce=write, wait=sleep, sleep=sleep, max_tokens=a.max_tokens)
                 except (RuntimeError, ValueError) as e:
-                    raise SystemExit(f"stopped at {i} of {len(todo)} ({it['id']}): {e}\nrun the same command again to resume.")
+                    raise SystemExit(f"stopped at {i} of {len(todo)} ({it['id']}, key {pool.tail}): {e}\nrun the same command again to resume.")
                 p = parse_judge(raw)
                 if p["ok"]:
                     break
@@ -393,6 +401,10 @@ def main(argv=None, sleep=time.sleep):
     else:
         c = Counter(d["correct"] for d in ok.values())
         print(f"  correct {c['correct']}  partial {c['partial']}  wrong {c['wrong']}   faithful {sum(d['faithful'] for d in ok.values())}/{len(ok)}")
+        if a.ids:
+            print("  (a sample was judged, so the whole-set quality table is not printed: its rates would count every unjudged "
+                  "question as left out. Split this sample with summarise_flip_judge.py.)")
+            return
         _, recs = G.load_contexts(a.contexts)
         _, ans_all = G.load_answers(a.answers)
         rows, unj = quality_table(recs, ans_all, ok)

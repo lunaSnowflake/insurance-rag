@@ -112,6 +112,9 @@ def _retry_after(err, now=time.time):
         return None
 
 
+KEY_TAG = {"tail": ""}     # set by callers so the "provider busy" lines say which key was used (last 5 characters only)
+
+
 def post_json(url, headers, body, retries=5, sleep=time.sleep, opener=urllib.request.urlopen):
     """POST JSON. On rate limits / overload (429, 5xx) wait and retry: the server's Retry-After if it sends one, otherwise
     3, 6, 12, 24 s. Anything else, or running out of attempts, raises."""
@@ -125,7 +128,7 @@ def post_json(url, headers, body, retries=5, sleep=time.sleep, opener=urllib.req
             if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
                 wait = _retry_after(e)
                 wait = min(60, 2 ** attempt * 3) if wait is None else wait
-                write(f"  provider busy (HTTP {e.code}); waiting {wait:.0f}s, retry {attempt + 2}/{retries}")
+                write(f"  provider busy (HTTP {e.code}{', key ' + KEY_TAG['tail'] if KEY_TAG['tail'] else ''}); waiting {wait:.0f}s, retry {attempt + 2}/{retries}")
                 sleep(wait)
                 continue
             raise RuntimeError(f"HTTP {e.code} from provider: {e.read().decode(errors='replace')[:300]}")

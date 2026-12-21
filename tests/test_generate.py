@@ -111,7 +111,7 @@ def test_script_stops_with_resume_hint(tmp_path, monkeypatch):
 
     def flaky(model, key, prompt, **kw):
         calls.append(1)
-        if len(calls) == 2:
+        if len(calls) >= 2:
             raise RuntimeError("HTTP 429 quota")
         return G.call_echo(model, key, prompt)
     monkeypatch.setitem(G.PROVIDERS, "echo", (flaky, None))
