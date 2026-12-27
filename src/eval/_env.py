@@ -39,7 +39,7 @@ class KeyPool:
     def __init__(self, env, environ=None):
         environ = os.environ if environ is None else environ
         self.names, self.keys = [], []
-        for n in [env] + [f"{env}{i}" for i in range(2, 6)]:
+        for n in [env] + [f"{env}{i}" for i in range(2, 20)]:
             v = (environ.get(n) or "").strip()
             if v and v not in self.keys:
                 self.names.append(n)
@@ -77,6 +77,15 @@ class KeyPool:
 def is_rate_limit(err):
     return "HTTP 429" in str(err)
 
+def is_high_demand_limit(err):
+    msg = str(err).lower()
+    return "HTTP 503" in msg or "unavailable" in msg or "high demand" in msg or "overloaded" in msg
+
+def _sync_key_tag(tail):
+    import sys
+    rq = sys.modules.get("rewrite_queries")
+    if rq is not None and hasattr(rq, "KEY_TAG"):
+        rq.KEY_TAG["tail"] = tail
 
 def call_with_pool(pool, fn, model, prompt, announce=print, wait=None, rounds=3, cooldown=60, **kw):
     """fn(model, key, prompt, **kw) with the pool's current key. On a rate limit (HTTP 429) switch to the next key and repeat the
@@ -88,18 +97,21 @@ def call_with_pool(pool, fn, model, prompt, announce=print, wait=None, rounds=3,
     wait = wait or time.sleep
     for rnd in range(1, rounds + 1):
         for _ in range(len(pool)):
+            _sync_key_tag(pool.tail)
             extra = {"retries": 2} if len(pool) > 1 else {}
             try:
                 out = fn(model, pool.key, prompt, **kw, **extra)
                 pool.used[pool.tail] = pool.used.get(pool.tail, 0) + 1
                 return out
             except (RuntimeError, ValueError) as e:
-                if not is_rate_limit(e):
+                if not is_rate_limit(e) and not is_high_demand_limit(e):
                     raise
                 if len(pool) > 1:
                     old = pool.tail
                     pool.rotate()
-                    announce(f"  key {old} is rate-limited; switching to {pool.name} {pool.tail}")
+                    _sync_key_tag(pool.tail)
+                    reason = "high-demand (503)" if is_high_demand_limit(e) else "rate-limited"
+                    announce(f"  key {old} is {reason}; switching to {pool.name} {pool.tail}")
                 elif rnd == rounds:
                     raise
         if rnd < rounds:

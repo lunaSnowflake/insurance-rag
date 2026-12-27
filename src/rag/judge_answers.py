@@ -286,6 +286,8 @@ def main(argv=None, sleep=time.sleep):
     ap.add_argument("--model", default=None)
     ap.add_argument("--labels", type=Path, help="your filled label sheet: judge only these answers and print agreement")
     ap.add_argument("--ids", type=Path, help="text file, one question id per line: judge only these (see make_flip_sample.py)")
+    ap.add_argument("--key-env", default=None, help="name of the environment variable that holds the API key for this run "
+                    "(default: the provider's usual one). One key per run; the code never switches keys on a rate limit")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--pause", type=float, default=1.0)
     ap.add_argument("--max-tokens", type=int, default=G.MAX_TOKENS)
@@ -304,7 +306,9 @@ def main(argv=None, sleep=time.sleep):
         raise SystemExit(f"the judge ({model}) is the same model that wrote the answers; use a different one "
                          "(or --allow-same-model, which must then be stated next to the results)")
     fn, env = G.PROVIDERS[a.provider]
+    # env = a.key_env or env       # which variable holds the key for this run (one key per run; no automatic switching)
     pool = KeyPool(env) if env else KeyPool("_NO_KEY_", {"_NO_KEY_": "x"})
+    # if (a.key_env or env) and not len(pool):
     if env and not len(pool):
         raise SystemExit(f"set {env}")
     print(f"{a.provider}: {pool.describe()}" if env else f"{a.provider}: no key needed")

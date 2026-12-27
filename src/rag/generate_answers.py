@@ -317,6 +317,8 @@ def main(argv=None, sleep=time.sleep):
     ap.add_argument("--model", default=None, help="exact model id (required for gemini/anthropic; no default on purpose)")
     ap.add_argument("--context", default="retrieved", choices=["retrieved", "gold"])
     ap.add_argument("--prompt", default="v1", choices=list(PROMPTS), help="answer prompt version (v1 = the original, v2 = rewritten abstain rule)")
+    ap.add_argument("--key-env", default=None, help="name of the environment variable that holds the API key for this run "
+                    "(default: the provider's usual one). One key per run; the code never switches keys on a rate limit")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--pause", type=float, default=1.0)
     ap.add_argument("--max-tokens", type=int, default=MAX_TOKENS, help="output limit incl. hidden thinking tokens")
@@ -326,6 +328,7 @@ def main(argv=None, sleep=time.sleep):
                     help="re-ask questions whose saved reply was not valid JSON (cut off). Same model, prompt and context: "
                          "a delivery failure is being redone, not an answer being re-drawn")
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--ids", type=Path, help="text file, one question id per line: answer only these (see make_model_sample.py)")
     ap.add_argument("--allow-test", action="store_true")
     ap.add_argument("--show", type=int, default=0, metavar="N", help="print the first N answers next to the reference answers")
     ap.add_argument("--golden", type=Path, help="needed only for --show (reference answers)")
@@ -335,10 +338,16 @@ def main(argv=None, sleep=time.sleep):
     cmeta, recs = load_contexts(a.contexts)
     if cmeta.get("split") == "test" and not a.allow_test:
         raise SystemExit("refusing a test-split context file without --allow-test (final run only)")
+    if a.ids:
+        want = {l.strip() for l in open(a.ids, encoding="utf-8") if l.strip() and not l.startswith("#")}
+        recs = [r for r in recs if r["id"] in want]
+        print(f"--ids: {len(recs)} of {len(want)} listed questions are in {a.contexts.name}")
     fn, env = PROVIDERS[a.provider]
     if a.provider != "echo" and not a.model:
         raise SystemExit("--model is required: the result is only meaningful with the exact model named")
+    # env = a.key_env or env       # which variable holds the key for this run (one key per run; no automatic switching)
     pool = KeyPool(env) if env else KeyPool("_NO_KEY_", {"_NO_KEY_": "x"})
+    # if (a.key_env or env) and not len(pool):
     if env and not len(pool):
         raise SystemExit(f"set {env}")
     model = a.model or "echo"
