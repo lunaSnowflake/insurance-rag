@@ -1183,6 +1183,15 @@ figure. `grounding.py` now ignores list numbering, "those/these/the/both + two..
 on the answer side only (real figures such as "Rs.10,000" or "15 days" are still caught). Derived numbers (sums, products) cannot be cleared
 automatically and stay flagged for reading.
 
+Full dev set judged, real pipeline (retrieved context, helium, v1 prompt; judge gpt-oss-120b; 215 answers judged = 204 answers to answerable
+questions + 11 to partly answerable ones; abstentions and trap questions are scored by rule, not by the judge):
+answerable graded correct 137/251 = 0.55 (95% range 0.48-0.61); correct or partial 179/251 = 0.71; of the 204 answers actually given, correct
+0.67 (0.60-0.73), partial 42, wrong 25, faithful 0.93; trap questions abstained 46/54 = 0.85 (strict); partly answerable graded correct 5/34
+= 0.15 and flat abstain 23/34 = 0.68. By type (graded correct, abstentions counted as misses): table 0.81, lookup 0.69, definition 0.38,
+comparison 0.33, cross_clause 0.25. By language: en 0.39, hinglish 0.69. The language gap is confounded with question source and type (the
+English rows are mostly long multi-part forum questions); it is not evidence that the model is worse at English. The per-language and
+per-type numbers for answers actually given (abstentions left out) are now printed by `judge_answers.py`.
+
 Open points: (1) the paired per-question comparison of the two judged samples is still to be run (`compare_judged.py`; the first run compared only
 2 questions and is being debugged); (2) one sample of 60 on one judge, which is strict on completeness; (3) cost and time: about 15 s and a billed
 key per answer for helium; (4) the test split has not been touched.

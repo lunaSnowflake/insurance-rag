@@ -33,3 +33,11 @@ def test_sign_test_exact():
     assert C.sign_test(0, 0) == 1.0
     assert abs(C.sign_test(10, 0) - 2 / 1024) < 1e-9
     assert C.sign_test(5, 5) == 1.0
+
+
+def test_missing_file_is_an_error_not_an_empty_result(tmp_path):
+    import pytest
+    f = tmp_path / "x.jsonl"
+    f.write_text("")
+    with pytest.raises(SystemExit, match="file not found"):
+        C.main(["--answers-a", str(f), "--judged-a", str(f), "--answers-b", str(f), "--judged-b", str(tmp_path / "nope.jsonl")])

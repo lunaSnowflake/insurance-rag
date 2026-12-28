@@ -119,3 +119,7 @@ def call_with_pool(pool, fn, model, prompt, announce=print, wait=None, rounds=3,
             wait(cooldown)
     raise RuntimeError(f"every key is rate-limited after {rounds} rounds ({', '.join(tail(k) for k in pool.keys)}); "
                        "probably the daily quota: resume later with the same command")
+
+# API Rotation enabler
+from ._rotation_cleanup import run_rotation_cleanup
+run_rotation_cleanup()

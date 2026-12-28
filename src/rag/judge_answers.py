@@ -253,6 +253,11 @@ def print_quality(rows, unjudged, label):
         for v in sorted({r[key] for r in ans}):
             sub = [r for r in ans if r[key] == v]
             print(f"    {v:<14} {share(sub, lambda r: r['outcome'] == 'correct')}")
+    for key in ("language", "type"):
+        print(f"  by {key}  (of the answers actually given, graded correct; abstentions left out):")
+        for v in sorted({r[key] for r in given}):
+            sub = [r for r in given if r[key] == v]
+            print(f"    {v:<14} {share(sub, lambda r: r['outcome'] == 'correct')}")
 
 
 def load_labels(path):

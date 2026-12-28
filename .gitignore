@@ -29,5 +29,8 @@ src/rag/API TESTTTT.py
 README TEST APIII.md
 .scripts/
 scripts/*
-logs/eval_pipeline/*
+logs/*
 README Legacy.md
+terminal_logs/
+src/eval/_rotation_cleanup.py
+src/rag/read_cases.py

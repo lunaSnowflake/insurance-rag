@@ -92,3 +92,18 @@ def test_citation_marker_with_clause_letter_is_not_a_number():
     assert G.ungrounded("The wait is 24 months of continuous coverage [1, 7(a)].", ex, "q") == []
     assert G.ungrounded("The wait is 24 months [7(a)].", ex, "q") == []
     assert G.ungrounded("The wait is 7 months [1].", ex, "q") != []
+
+
+def test_things_that_look_like_numbers_but_are_not_figures():
+    ex = ["Free look period of 30 days."]
+    ok = ["Free look is 30 days [1].",
+          "Steps:\n1. Contact the insurer.\n2. Write to the officer.\n3. Approach the ombudsman. The free look is 30 days.",
+          "COVID-19 is not mentioned; free look is 30 days.",
+          "Under clause d.17.vi (page 22) the free look is 30 days.",
+          "The excerpts cover only those two plans, and the free look is 30 days."]
+    for a in ok:
+        assert G.ungrounded(a, ex, "q") == [], a
+    # real figures are still caught
+    assert G.ungrounded("Rs.10,000 is payable.", ex, "q") != []
+    assert G.ungrounded("Free look is 15 days.", ex, "q") != []
+    assert G.ungrounded("It covers 2 plans and two years of waiting.", ex, "q") != []

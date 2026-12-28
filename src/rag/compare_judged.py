@@ -43,6 +43,28 @@ def sign_test(gain, loss):
     return min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n)
 
 
+def diagnose(name, ids, answers, judged):
+    """Why questions drop out on one side: counts by reason, and the judged file's own size, so a path or id mix-up is visible."""
+    c = Counter()
+    miss = []
+    for i in ids:
+        d = answers.get(i)
+        if d is None:
+            c["not in the answers file"] += 1
+        elif not d["parsed"]["parse_ok"]:
+            c["unparseable answer"] += 1
+        elif d["parsed"]["abstain"]:
+            c["abstained"] += 1
+        elif i not in judged:
+            c["answered, but no entry in the judged file"] += 1
+            miss.append(i)
+        elif not judged[i]["ok"]:
+            c["answered, judge reply unusable"] += 1
+        else:
+            c["answered and graded"] += 1
+    print(f"  {name}: {dict(c)}; the judged file has {len(judged)} entries" + (f"; e.g. missing {miss[:5]}" if miss else ""))
+
+
 def compare(ids, ans_a, jud_a, ans_b, jud_b):
     pairs, skipped = [], []
     for i in ids:
@@ -57,6 +79,9 @@ def main(argv=None):
         ap.add_argument(f"--{k}", required=True, type=Path)
     ap.add_argument("--ids", type=Path)
     a = ap.parse_args(argv)
+    for name in ("answers_a", "judged_a", "answers_b", "judged_b"):
+        if not getattr(a, name).exists():
+            raise SystemExit(f"file not found: {getattr(a, name)}  (--{name.replace('_', '-')})")
     _, A = G.load_answers(a.answers_a)
     _, B = G.load_answers(a.answers_b)
     _, JA = load_judged(a.judged_a)
@@ -64,6 +89,10 @@ def main(argv=None):
     ids = ([l.strip() for l in open(a.ids, encoding="utf-8") if l.strip() and not l.startswith("#")] if a.ids
            else sorted(set(A) & set(B)))
     pairs, skipped = compare(ids, A, JA, B, JB)
+    if skipped:
+        print("why questions are left out:")
+        diagnose("A", ids, A, JA)
+        diagnose("B", ids, B, JB)
     n = len(pairs)
     print(f"{n} questions graded or abstained in both files ({len(skipped)} left out: {skipped[:10]})")
     c = Counter((x, y) for _, x, y in pairs)

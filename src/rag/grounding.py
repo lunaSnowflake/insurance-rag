@@ -33,6 +33,14 @@ MONTH = {"month", "months", "mahine", "mahina"}
 YEAR = {"year", "years", "saal", "sal", "yr", "yrs"}
 
 CITE = re.compile(r"\[\s*\d+(?:\([a-z]\))?(?:\s*,\s*\d+(?:\([a-z]\))?)*\s*\]")   # [3], [1, 7], and [7(a)] (excerpt 7, clause (a))
+# Answer-side only: text that looks like a number but is not a figure the answer states.
+NOT_A_FIGURE = [
+    re.compile(r"(?m)^[ \t]*\d+[.)][ \t]+"),                                          # list numbering: "1. Contact the insurer"
+    re.compile(r"\b(?:those|these|the|both)\s+(?:two|three|four|five|six)\b", re.I),    # "those two plans": refers back, not a figure
+    re.compile(r"\b[A-Za-z]{2,}-\d+\b"),                                               # names such as COVID-19
+    re.compile(r"\bpages?\s+\d+\b", re.I),                                            # "page 22": where the clause sits
+    re.compile(r"(?<![A-Za-z0-9])[a-z](?:\.[A-Za-z0-9]+)+"),                            # clause ids such as d.17.vi, f.i.8 (not "Rs.10")
+]
 ORDINAL_DIGITS = re.compile(r"(?<![A-Za-z0-9])(\d+)(?:st|nd|rd|th)(?![A-Za-z0-9])", re.I)
 NUMBER = re.compile(r"(?<![A-Za-z0-9_])(?<!\d[.,])\d+(?:[.,]\d+)*(?![A-Za-z0-9_])")      # "Rs.10,000" is a number; the 2 in 6.2.8 is not
 WORDS = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)?")
@@ -86,6 +94,9 @@ def _words_to_values(text, answer_side):
 def numbers(text, answer_side=False, ignore=()):
     """Return [(set_of_acceptable_canonical_values, display)] for each number in `text`."""
     t = CITE.sub(" ", text)
+    if answer_side:
+        for pat in NOT_A_FIGURE:
+            t = pat.sub(" ", t)
     for name in sorted({s for s in ignore if s}, key=len, reverse=True):
         t = re.sub(re.escape(name), " ", t, flags=re.I)
     found = []
