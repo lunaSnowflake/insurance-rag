@@ -121,5 +121,15 @@ def call_with_pool(pool, fn, model, prompt, announce=print, wait=None, rounds=3,
                        "probably the daily quota: resume later with the same command")
 
 # API Rotation enabler
-from ._rotation_cleanup import run_rotation_cleanup
+try:
+    from ._rotation_cleanup import run_rotation_cleanup
+except ImportError:
+    import importlib.util
+    from pathlib import Path
+
+    _cleanup_path = Path(__file__).with_name("_rotation_cleanup.py")
+    _spec = importlib.util.spec_from_file_location("_rotation_cleanup", _cleanup_path)
+    _mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    run_rotation_cleanup = _mod.run_rotation_cleanup
 run_rotation_cleanup()

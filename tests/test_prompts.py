@@ -1,0 +1,43 @@
+import hashlib
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "rag"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "eval"))
+import generate_answers as G
+import judge_answers as J
+import judge_partial as JP
+import prompts as PR
+import rewrite_queries as R
+
+sha = lambda t: hashlib.sha256(t.encode()).hexdigest()[:8]  # noqa: E731
+
+
+def test_prompt_ids_are_unchanged_so_saved_results_stay_valid():
+    # these ids are stored in the answer and judged files already produced; moving the text must not change them
+    assert sha(PR.ANSWER_V1) == "72a9695b" and sha(PR.ANSWER_V2) == "94e2ce9b"
+    assert sha(PR.JUDGE_ANSWER) == "0b4b8425" and sha(PR.JUDGE_PARTIAL) == "a3b2a622"
+    assert hashlib.sha1(PR.REWRITE.encode()).hexdigest()[:8] == "58ba0cc3"
+
+
+def test_modules_use_the_texts_from_prompts_py():
+    assert G.PROMPTS == {"v1": PR.ANSWER_V1, "v2": PR.ANSWER_V2}
+    assert J.PROMPT is PR.JUDGE_ANSWER and JP.PROMPT is PR.JUDGE_PARTIAL and R.PROMPT is PR.REWRITE
+    assert G.PROMPT_IDS == {"v1": "72a9695b", "v2": "94e2ce9b"}
+
+
+def test_every_prompt_fills_in_with_its_fields_and_leaves_no_placeholder():
+    fields = {"ANSWER_V1": dict(context="C", question="Q"), "ANSWER_V2": dict(context="C", question="Q"),
+              "REWRITE": dict(question="Q"),
+              "JUDGE_ANSWER": dict(question="Q", reference="R", answer="A", excerpts="E"),
+              "JUDGE_PARTIAL": dict(question="Q", reference="R", answer="A", excerpts="E")}
+    for name, kw in fields.items():
+        out = getattr(PR, name).format(**kw)
+        assert "{question}" not in out and "{context}" not in out and "{excerpts}" not in out, name
+
+
+def test_all_prompts_are_listed_in_the_header_table():
+    names = [n for n in dir(PR) if n.isupper()]
+    for n in names:
+        assert f"  {n}" in PR.__doc__, f"{n} is not described in the prompts.py header"

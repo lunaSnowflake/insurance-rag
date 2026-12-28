@@ -33,25 +33,12 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+import prompts as PR  # noqa: E402
 from _env import load_env
 from _progress import progress, write
 
-PROMPT = """You help a search engine find clauses in English health-insurance policy documents.
-The customer's question may be in English, in Hindi written in Roman letters (Hinglish), or a mix, and may contain
-spelling mistakes, slang, abbreviations and extra punctuation.
-
-Rewrite the question as ONE clear, complete question in plain English.
-
-Rules:
-- Keep the meaning exactly. Do not answer the question. Do not add facts, assumptions or policy terms the customer did not say.
-- Translate Hindi words into their plain English meaning (for example "dawai" = medicine, "ghar" = home, "saal" = year).
-- Fix spelling mistakes and expand abbreviations and slang.
-- Keep every number, amount, percentage, duration, and every insurer, plan or add-on name exactly as written.
-- Drop filler, greetings and repeated punctuation.
-- Output only the rewritten question, on one line, with no quotes or explanation.
-
-Question: {question}
-Rewritten question:"""
+PROMPT = PR.REWRITE           # the text lives in src/prompts.py
 PROMPT_ID = hashlib.sha1(PROMPT.encode()).hexdigest()[:8]
 TEMPERATURE = 0.0
 MAX_TOKENS = 1024   # generous: some models count hidden 'thinking' tokens against this limit

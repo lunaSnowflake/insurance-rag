@@ -44,36 +44,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "eval"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+import prompts as PR  # noqa: E402
 import generate_answers as G  # noqa: E402
 import rewrite_queries as _rq  # noqa: E402
 from _env import KeyPool, call_with_pool, load_env  # noqa: E402
 from _progress import progress, write  # noqa: E402
 from make_label_sheet import cited_text, judgeable  # noqa: E402
 
-PROMPT = """You are grading an answer given by a health-insurance assistant. The question and answer may be in English or in Hindi written in Roman letters (Hinglish); read both naturally.
-
-You are given the customer's question, the REFERENCE answer (checked by a human against the policy), the assistant's ANSWER, and the policy excerpts the answer cites.
-
-Grade two things.
-
-1. correct:
-   - "correct": the answer states the same key facts as the reference (numbers, durations, amounts, conditions, yes/no) and does not contradict it. Extra detail is fine if it is supported by the cited excerpts.
-   - "partial": it has some of the key facts but misses an important part, or gets one significant detail wrong or unclear.
-   - "wrong": it contradicts the reference, misses the key fact, or answers a different question.
-2. faithful: true only if EVERY factual claim in the answer is supported by the cited excerpts below. Use no outside knowledge. A claim that is true in real life but not in the excerpts makes it false.
-
-Return exactly one JSON object and nothing else:
-{{"correct": "correct" | "partial" | "wrong", "faithful": true | false, "reason": "<one short sentence>"}}
-
-Question: {question}
-
-REFERENCE answer: {reference}
-
-ANSWER: {answer}
-
-Cited policy excerpts:
-{excerpts}
-JSON:"""
+PROMPT = PR.JUDGE_ANSWER     # the text lives in src/prompts.py
 PROMPT_ID = hashlib.sha256(PROMPT.encode()).hexdigest()[:8]
 LABELS = ("correct", "partial", "wrong")
 
@@ -311,10 +290,9 @@ def main(argv=None, sleep=time.sleep):
         raise SystemExit(f"the judge ({model}) is the same model that wrote the answers; use a different one "
                          "(or --allow-same-model, which must then be stated next to the results)")
     fn, env = G.PROVIDERS[a.provider]
-    # env = a.key_env or env       # which variable holds the key for this run (one key per run; no automatic switching)
+    env = a.key_env or env       # which variable holds the key for this run (one key per run; no automatic switching)
     pool = KeyPool(env) if env else KeyPool("_NO_KEY_", {"_NO_KEY_": "x"})
-    # if (a.key_env or env) and not len(pool):
-    if env and not len(pool):
+    if (a.key_env or env) and not len(pool):
         raise SystemExit(f"set {env}")
     print(f"{a.provider}: {pool.describe()}" if env else f"{a.provider}: no key needed")
 

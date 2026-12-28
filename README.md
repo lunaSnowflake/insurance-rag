@@ -38,7 +38,7 @@ all sources are public (`data/raw/sources.csv`).
 |---|---|---|
 | 1 | Does clause-aware chunking beat naive RAG? (285 dev questions with gold, Run 11) | Clause chunks + breadcrumb + hybrid + rerank: hit@1 0.61, hit@5 0.83, MRR 0.70. Best raw-PDF baseline (fixed 512-token windows): 0.41 / 0.76 / 0.56. Paired gain in hit@1 +0.20 (95% range +0.13 to +0.26). |
 | 2 | Does a looser abstain rule (prompt v2) help a small model? (Run 12) | It cut false abstains (0.23 to 0.16, gold context) but of 40 questions it newly answered only 4 were judged correct and 18 wrong. **Not adopted.** |
-| 3 | Does a stronger answer model help? (Run 13, `gemini-helium`, v1 prompt) | False abstain with the gold chunk shown 0.23 to 0.04. On a fixed 60-question sample judged correct 0.70 vs 0.40, with the same 4 wrong answers of 60 for both models. About 15 s per answer, billed key. |
+| 3 | Does a stronger answer model help? (Run 13, `gemini-helium`, v1 prompt) | False abstain with the gold chunk shown 0.23 to 0.04. On a fixed 60-question sample judged correct 0.70 vs 0.40, with the same 4 wrong answers of 60 for both models. Full dev set judged on the real pipeline: 0.67 of the 204 answers given are correct (0.55 of all 251 answerable questions, 0.71 counting partial), 12% wrong, faithful 0.93. Cross-clause (0.25) and comparison (0.33) questions are weakest. About 15 s per answer, billed key. |
 | 4 | Does it refuse when the policy does not say? | Strict abstain on trap questions 0.85 (flash-lite 0.96). The 7 extra answered traps were read by hand: all said "not covered" and added only accurate, relevant clauses (53 of 54 acceptable; post hoc, one unread). |
 | 5 | Can the judge be trusted? | Calibrated on 30 hand labels: agreement 0.87 (correctness) and 0.93 (faithfulness), kappa 0.44 / 0.47, all negative controls passed. Known to be strict about completeness. |
 
@@ -222,6 +222,16 @@ RAGAS-style scores, and a single overall accuracy.
 ceiling (more chances the gold chunk is inside) but cost roughly proportionally more latency and GPU memory. The
 harness prints the pool ceiling so the trade-off is measured, not guessed.
 
+## API keys: one key per run, no rotation
+
+An earlier version switched to a second or third Gemini key when the first hit a rate limit (HTTP 429). That was removed: rotating keys
+across projects to get past a quota for one application is quota circumvention under Google's API terms and can get projects flagged or
+suspended. Now a run uses exactly one key (`GEMINI_API_KEY`, or the variable named with `--key-env`), prints its last 5 characters
+(`using GEMINI_API_KEY …CL1cA`), saves that tail in each answer line, and on a 429 waits 60 s and retries the SAME key, up to 4 tries; then it
+stops with a resume message (answers so far are saved, the same command continues). Keys are never written to files or printed in full.
+Ways to get more throughput that are within the terms: pace requests under the per-minute limit (`--pause`), spread a run over several days,
+use another provider with its own account and quota (Groq for the judge), or enable billing on one project for higher limits.
+
 ## Techniques considered: what we use, what we skip, and why
 
 "Measured" means one of our own ablation rows (Run numbers refer to [docs/RUNLOG.md](docs/RUNLOG.md)); "reasoning" means it has not been tested here, so treat it as a plan, not a finding.
@@ -294,6 +304,7 @@ data/raw/sources.csv            source documents, UINs, URLs (PDFs not committed
 data/eval/golden_set.*          467 questions (CSV for review, JSONL for code; frozen by freeze_golden.py)
 data/eval/archive/              earlier versions of the golden set
 docs/RUNLOG.md                  the lab notebook: every run, method write-ups, audits
+src/prompts.py                  every prompt sent to a model (answer v1/v2, query rewrite, two judges), with ids and status
 src/ingest/                     clause_splitter.py, layout.py, tables.py, peek_*.py (diagnostics)
 src/eval/retrieval_eval.py      retrieval ablation harness (BM25, dense, hybrid, scope, rerank, raw-PDF baseline)
 src/eval/compare_rows.py        bootstrap ranges and paired row-vs-row comparison
@@ -304,6 +315,8 @@ src/rag/build_contexts.py       runs the chosen retrieval pipeline once and save
 src/rag/generate_answers.py     answer + citations + abstention from saved contexts (prompts v1/v2), deterministic checks
 src/rag/grounding.py            number-grounding check; check_grounding.py and show_grounding_case.py run and inspect it
 src/rag/judge_answers.py        LLM judge with calibration, negative controls and --ids sampling
+src/rag/judge_partial.py        judge for partly answerable questions (good / gap_not_named / wrong), with its own controls
+src/rag/read_cases.py           read chosen questions by hand: both models' answers, judge grades, cited excerpts
 src/rag/make_label_sheet.py     hand-label sheet for judge calibration
 src/rag/flip_analysis.py        which questions changed between two answer files
 src/rag/make_flip_sample.py     sample lists and CSVs to read by hand after a change

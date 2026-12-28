@@ -33,4 +33,3 @@ logs/*
 README Legacy.md
 terminal_logs/
 src/eval/_rotation_cleanup.py
-src/rag/read_cases.py
