@@ -44,7 +44,7 @@ def main(argv=None):
     ap.add_argument("--contexts", required=True, type=Path)
     ap.add_argument("--a", required=True, type=Path)
     ap.add_argument("--b", required=True, type=Path)
-    ap.add_argument("--golden", type=Path, help="adds the reference answer to the partial CSV")
+    ap.add_argument("--golden", type=Path, help="adds the reference answer to the partial and trap CSVs")
     ap.add_argument("--n-base", type=int, default=25)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--out-ids", required=True, type=Path)
@@ -62,6 +62,8 @@ def main(argv=None):
     a.out_ids.write_text("# new answers (abstain -> answer), then baseline answered in both\n"
                          + "\n".join(new + base) + "\n", encoding="utf-8")
     ref = {}
+    if not a.golden:
+        print("note: no --golden given, so the reference column in the CSVs is empty (add --golden data/eval/golden_set.jsonl to fill it)")
     if a.golden:
         for line in open(a.golden, encoding="utf-8"):
             if line.strip():

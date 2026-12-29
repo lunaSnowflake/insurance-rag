@@ -56,8 +56,9 @@ PROMPT_ID = hashlib.sha256(PROMPT.encode()).hexdigest()[:8]      # v1, unchanged
 # v2 (written 2026-12-19 after reading 12 dev abstentions of the v1 gold run; no dev question text is copied into it).
 # Rules 1, 2 and 4-7 are unchanged; only rule 3 (when to abstain) is rewritten.
 PROMPT_V2 = PR.ANSWER_V2
+PROMPT_V3 = PR.ANSWER_V3
 
-PROMPTS = {"v1": PROMPT, "v2": PROMPT_V2}
+PROMPTS = {"v1": PROMPT, "v2": PROMPT_V2, "v3": PROMPT_V3}
 PROMPT_IDS = {k: hashlib.sha256(v.encode()).hexdigest()[:8] for k, v in PROMPTS.items()}
 
 
@@ -276,7 +277,7 @@ def main(argv=None, sleep=time.sleep):
     ap.add_argument("--provider", required=True, choices=list(PROVIDERS))
     ap.add_argument("--model", default=None, help="exact model id (required for gemini/anthropic; no default on purpose)")
     ap.add_argument("--context", default="retrieved", choices=["retrieved", "gold"])
-    ap.add_argument("--prompt", default="v1", choices=list(PROMPTS), help="answer prompt version (v1 = the original, v2 = rewritten abstain rule)")
+    ap.add_argument("--prompt", default="v1", choices=list(PROMPTS), help="answer prompt version (v1 = the original, v2 = rewritten abstain rule, v3 = partial-answer rule)")
     ap.add_argument("--key-env", default=None, help="name of the environment variable that holds the API key for this run "
                     "(default: the provider's usual one). One key per run; the code never switches keys on a rate limit")
     ap.add_argument("--out", required=True, type=Path)
@@ -305,9 +306,10 @@ def main(argv=None, sleep=time.sleep):
     fn, env = PROVIDERS[a.provider]
     if a.provider != "echo" and not a.model:
         raise SystemExit("--model is required: the result is only meaningful with the exact model named")
-    env = a.key_env or env       # which variable holds the key for this run (one key per run; no automatic switching)
+    # env = a.key_env or env       # which variable holds the key for this run (one key per run; no automatic switching)
     pool = KeyPool(env) if env else KeyPool("_NO_KEY_", {"_NO_KEY_": "x"})
-    if (a.key_env or env) and not len(pool):
+    # if (a.key_env or env) and not len(pool):
+    if env and not len(pool):
         raise SystemExit(f"set {env}")
     model = a.model or "echo"
     print(f"{a.provider}: {pool.describe()}" if env else f"{a.provider}: no key needed")

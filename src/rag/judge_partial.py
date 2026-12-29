@@ -251,7 +251,7 @@ def main(argv=None, sleep=time.sleep):
     if model == ameta.get("model") and not a.allow_same_model:
         raise SystemExit(f"the judge ({model}) is the same model that wrote the answers; use a different one")
     fn, env = G.PROVIDERS[a.provider]
-    env = a.key_env or env
+    # env = a.key_env or env
     pool = KeyPool(env) if env else KeyPool("_NO_KEY_", {"_NO_KEY_": "x"})
     if env and not len(pool):
         raise SystemExit(f"set {env}")

@@ -33,3 +33,5 @@ logs/*
 README Legacy.md
 terminal_logs/
 src/eval/_rotation_cleanup.py
+clean_terminal_out.txt
+clean_terminal_out.py

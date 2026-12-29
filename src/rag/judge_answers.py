@@ -290,9 +290,10 @@ def main(argv=None, sleep=time.sleep):
         raise SystemExit(f"the judge ({model}) is the same model that wrote the answers; use a different one "
                          "(or --allow-same-model, which must then be stated next to the results)")
     fn, env = G.PROVIDERS[a.provider]
-    env = a.key_env or env       # which variable holds the key for this run (one key per run; no automatic switching)
+    # env = a.key_env or env       # which variable holds the key for this run (one key per run; no automatic switching)
     pool = KeyPool(env) if env else KeyPool("_NO_KEY_", {"_NO_KEY_": "x"})
-    if (a.key_env or env) and not len(pool):
+    # if (a.key_env or env) and not len(pool):
+    if env and not len(pool):
         raise SystemExit(f"set {env}")
     print(f"{a.provider}: {pool.describe()}" if env else f"{a.provider}: no key needed")
 

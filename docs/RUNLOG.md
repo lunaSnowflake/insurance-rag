@@ -1192,6 +1192,77 @@ comparison 0.33, cross_clause 0.25. By language: en 0.39, hinglish 0.69. The lan
 English rows are mostly long multi-part forum questions); it is not evidence that the model is worse at English. The per-language and
 per-type numbers for answers actually given (abstentions left out) are now printed by `judge_answers.py`.
 
-Open points: (1) the paired per-question comparison of the two judged samples is still to be run (`compare_judged.py`; the first run compared only
-2 questions and is being debugged); (2) one sample of 60 on one judge, which is strict on completeness; (3) cost and time: about 15 s and a billed
+Open points: (1) the paired comparison is done (next section); (2) one sample of 60 on one judge, which is strict on completeness; (3) cost and time: about 15 s and a billed
 key per answer for helium; (4) the test split has not been touched.
+
+### Run 13, paired comparison on the 60-question sample (gold context, `compare_judged.py`)
+
+Same 60 questions, flash-lite (A, repeat run) against helium (B), judged by gpt-oss-120b, gold chunks in the context:
+
+| A \ B | correct | partial | wrong | abstained | total |
+|---|---|---|---|---|---|
+| correct | 23 | 0 | 1 | 0 | 24 |
+| partial | 7 | 8 | 0 | 0 | 15 |
+| wrong | 2 | 1 | 1 | 0 | 4 |
+| abstained | 10 | 3 | 2 | 2 | 17 |
+| total | 42 | 12 | 4 | 2 | 60 |
+
+Correct: helium has it where flash-lite does not on 19 questions, flash-lite where helium does not on 1 (exact sign test p < 0.0001). Wrong: 3 vs 3
+(p = 1.0). The stronger model turns abstentions and partial answers into correct ones; it does not make fewer wrong answers.
+
+The three questions wrong in helium but not in flash-lite (q131, q152, q388) were read by hand against their cited excerpts. All three helium
+answers are faithful. q131: the judge graded the same ICICI statement ("cover continues for the remaining Insured Persons", word for word in the
+cited clause) correct for flash-lite and wrong for helium, so this is judge inconsistency. q152 and q388: helium gives the supported facts but
+says the excerpts do not state the conclusion that the reference draws by inference; partial would be fairer than wrong. So "4 wrong vs 4 wrong" is
+partly judge noise and partly over-hedging, not evidence that the stronger model invents content. This is one more reason for a second judge.
+
+### Run 13, partial-aware judge (`judge_partial.py`, prompt a3b2a622)
+
+Why: the answer judge grades against the whole reference, so "gives the covered part and says the rest is not stated" scores as incomplete
+(partly answerable graded correct 5/34 = 0.15). A second rubric for the 34 dev questions of type `partial`: `good` (supported facts right, and it says
+the rest is not stated, and claims nothing about it), `gap_not_named` (supported facts right, silent about the missing part), `wrong`.
+
+Rules fixed before use: agreement with hand labels >= 0.80; judge more lenient than the labels by at most 2 net; controls: reference used as the answer
+graded good >= 0.90, a swapped answer graded wrong >= 0.90, an answer with an invented claim about the missing part appended not graded good >= 0.80.
+
+Calibration (16 helium gold answers labelled by hand, all 16 labelled `good`): agreement 14/16 = 0.88 (95% range 0.64-0.97); the 2 disagreements
+(q363, q373) are the judge being stricter than the rubric (it faulted omitted extra facts). Kappa is 0.00 because all labels are one class, so the
+agreement shows only that the judge recognises good answers; its ability to catch `gap_not_named` and `wrong` rests on the controls.
+**Control bug found after the first run:** the swapped-answer control first used a fixed-offset partner. It scored 13/16 (< 0.90). Reading the three
+misses: q452's partner answer was clearly off-topic (a real judge miss), but q235's and q450's partners were on the same topic (moratorium and
+portability; premium loading), so the swap was not clearly wrong. The control was rebuilt to take the least related other answer (no shared cited
+excerpt, lowest word overlap with the question and reference). The threshold and the judge prompt were not changed. Second run: reference 16/16,
+swapped 16/16, invented claim 16/16. Judge accepted by the pre-set rule, with the one-class-labels caveat. Still to do: label a sheet of
+flash-lite answers (which contains `gap_not_named` and `wrong`) to test those two verdicts directly.
+
+Result, helium, v1 prompt, 34 partly answerable dev questions:
+
+| | gold context | retrieved context (real pipeline) |
+|---|---|---|
+| flat abstain, nothing given | 18/34 = 0.53 | 23/34 = 0.68 |
+| answered | 16 | 11 |
+| good / gap_not_named / wrong | 14 / 2 / 0 | 9 / 0 / 2 |
+| good, of all 34 | 0.41 (0.26-0.58) | 0.26 (0.15-0.43) |
+| good, of the answers given | 14/16 = 0.88 | 9/11 = 0.82 |
+| faithful, of the answers given | 16/16 | 9/11 |
+
+Reading: when helium answers a partly answerable question it is usually right; the loss is refusing outright (23 of 34). The old 0.15 and the new 0.26
+are not comparable (different rubric): the old judge marked at most 5 of the 11 answers correct, the new one marks 9 good. The answers given are the ones
+the model chose to give, so 0.82 must be quoted together with the 0.68 abstain rate.
+
+## Run 14 (planned, pre-registered): answer prompt v3 for partly answerable questions
+
+Written before any v3 result exists. Prompt `ANSWER_V3` (id b1f3216a, `src/prompts.py`) = v1 with rule 3 rewritten: if the excerpts state only part of what
+was asked, give that part first and then one sentence saying exactly which part the provided text does not state; never guess about the missing part;
+abstain only if nothing is relevant or the question asks for something a wording never contains. Unlike v2 it has no "answer anything that looks
+applicable" step (v2's 3a); it adds one invented worked example. Hypothesis: v2's wrong new answers came from its 3a, its gains on partial questions
+from its 3b.
+
+Run: helium, retrieved context, dev (339), v3 vs v1 (`dev_v6_retrieved_ghelium.jsonl`). Dev only; the test split is not touched.
+Adopt v3 only if ALL hold:
+1. Partly answerable (partial judge): flat abstain <= 0.45 (v1: 0.68) and, of the answers given, good >= 0.75.
+2. Trap questions: abstained >= 0.85 (v1: 0.85); every trap question that v3 answers is read by hand.
+3. Answerable questions: judged correct on the new answers and on a seeded baseline sample is not lower than v1's; wrong answers do not rise by
+   more than 5 questions.
+Otherwise v1 stays the reference prompt and the result is written down as it is. At most two versions (v3 and one revision), then move on.
+With 34 partial questions the 95% ranges are about +-0.15, so only large effects can be detected; a small gain is not chased.

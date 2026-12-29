@@ -41,6 +41,7 @@ all sources are public (`data/raw/sources.csv`).
 | 3 | Does a stronger answer model help? (Run 13, `gemini-helium`, v1 prompt) | False abstain with the gold chunk shown 0.23 to 0.04. On a fixed 60-question sample judged correct 0.70 vs 0.40, with the same 4 wrong answers of 60 for both models. Full dev set judged on the real pipeline: 0.67 of the 204 answers given are correct (0.55 of all 251 answerable questions, 0.71 counting partial), 12% wrong, faithful 0.93. Cross-clause (0.25) and comparison (0.33) questions are weakest. About 15 s per answer, billed key. |
 | 4 | Does it refuse when the policy does not say? | Strict abstain on trap questions 0.85 (flash-lite 0.96). The 7 extra answered traps were read by hand: all said "not covered" and added only accurate, relevant clauses (53 of 54 acceptable; post hoc, one unread). |
 | 5 | Can the judge be trusted? | Calibrated on 30 hand labels: agreement 0.87 (correctness) and 0.93 (faithfulness), kappa 0.44 / 0.47, all negative controls passed. Known to be strict about completeness. |
+| 6 | Does a prompt that says "answer the supported part, name the gap" fix the refusals on partly answerable questions? (Run 14, prompt v3, helium) | Partial questions judged good 0.26 to 0.44 (flat abstain 0.68 to 0.50), and all 9 newly answered trap questions were read by hand as acceptable. But of 28 answerable questions it newly answered, only 2 were correct and 19 wrong (0 of 16 correct when the gold chunk was not in the context), and faithfulness fell to 0.81. **Not adopted; v1 stays.** The refusals it removed were mostly the questions the model could not do. |
 
 ## Three findings
 
@@ -49,7 +50,8 @@ all sources are public (`data/raw/sources.csv`).
 2. **Loosening the abstain rule moves errors, a stronger model removes them.** Prompt v2 on the small model turned abstentions into
    mostly incomplete or wrong answers. The stronger model with the original prompt answered almost everything it should, without
    adding wrong answers on the sample. Fix the model before touching the abstain rule.
-3. **Every single metric has a blind spot.** The abstain rate counts "not covered, but here is the related clause" as a failure;
+3. **A prompt cannot create missing evidence.** Telling the model to answer the supported part turned abstentions into mostly wrong answers on answerable questions, because in more than half of those the right clause was never retrieved. The model's abstain under v1 was informative: it marks the hard questions. Fix retrieval and context first; use the abstain as an escalation signal.
+4. **Every single metric has a blind spot.** The abstain rate counts "not covered, but here is the related clause" as a failure;
    the number check cannot see a wrong figure that exists elsewhere in the excerpt; the judge is strict on completeness. Results
    are reported with several lenses and a hand-read sample.
 
@@ -61,7 +63,8 @@ all sources are public (`data/raw/sources.csv`).
   question moves the full dev score by about 0.3 points, and a slice by much more.
 - One judge model, one 60-question judged comparison, no second judge yet; hand-read samples are small.
 - The stronger model costs money and about 15 s per answer; no caching, serving layer or PII handling yet.
-- Partly answerable questions are still the weakest group (abstain 0.53 to 0.68); no partial-aware judge yet.
+- Partly answerable questions are still the weakest group: helium refuses outright on 0.53 (gold context) to 0.68 (real pipeline). When it does answer, 0.82-0.88 are judged good by the partial-aware judge (calibrated on labels that were all one class, so its two weaker verdicts are checked by controls only). A prompt that tells the model to answer the covered part (v3, Run 14) was tried and not adopted.
+- Not production-ready as an autonomous answerer: about one answer in eight is wrong and one in fourteen is not faithful to its citations. It is a measured baseline; see the "Journey" table for the cascade, risk-coverage and human-escalation steps.
 
 ## What exists today
 
@@ -75,7 +78,9 @@ all sources are public (`data/raw/sources.csv`).
 | Answer generation with citations and abstention (two prompts, two models) | Done on dev (Runs 8, 11, 12, 13) |
 | Number-grounding check | Done, used as a read-this flag |
 | LLM judge calibrated on hand labels | Done; second judge from another vendor not yet |
-| Test-split run, adversarial suite, FastAPI / pgvector / demo UI | Not started (see "Next") |
+| Partial-aware judge (`judge_partial.py`) | Done; calibration labels all one class, flash-lite sheet still to label |
+| All prompts in one file (`src/prompts.py`), ids pinned by a test | Done |
+| Test-split run, adversarial suite, FastAPI / pgvector / demo UI | Not started (see "Journey") |
 
 ## Data
 
@@ -246,7 +251,7 @@ use another provider with its own account and quota (Groq for the judge), or ena
 | Caching: embeddings | Used | Measured (runs are fast after the first) | Key = hash of model + text. |
 | Caching: exact answer cache | To add at serving | Reasoning | Key = normalised question + context hash + prompt id + model. Safe, saves cost on repeated demo questions. |
 | Caching: semantic answer cache | Not used | Reasoning | Questions that differ in one fact ("monthly" vs "annual", Niva vs ICICI) look nearly identical to an embedding but have different answers; one false hit gives a wrong policy fact. It needs a tuned threshold and its own evaluation, for little gain at demo traffic. |
-| Model routing (cheap vs strong model) | Not used yet | Reasoning | One small model already scores 0.84 / 0.95 (correct / correct-or-partial). First run the strong-model row (`gemini-3.6-flash`). If it fixes the failures and they are identifiable (comparison questions, false abstains), test a rule-based router or a "retry with the strong model on abstain" cascade. Traps must still abstain under the strong model: measure that. |
+| Model routing (cheap vs strong model) | Not used yet; planned as an offline simulation first (Journey, cost autopilot) | Reasoning | Run 13 gives the data: on the same 60 questions flash-lite is correct 0.40 and helium 0.70 with equal wrong counts, and flash-lite abstains on 17 where helium answers 15. So a cascade "cheap model first, escalate on abstain or on a grounding flag" can be simulated without new calls. Traps must still abstain after escalation: measure that. A router is kept only if it matches the strong model's accuracy at lower cost. |
 | Observability (traces, cost, latency) | To add at serving | Reasoning | Offline we already save per-question metrics. For serving: one structured log line per request (masked question, retrieved chunk ids and scores, stage timings, tokens, model, prompt id, abstain, citations) into a Postgres table, plus a thumbs up/down column. A hosted tracer (Langfuse, LangSmith, Phoenix) is optional later; their current features have not been checked, so compare them from their docs first. |
 | Freshness score | Not as a number | Reasoning | What matters is the document version: ReAssure 2.0 vs 3.0, UIN, date. Show version and date in each citation and never mix versions in one answer. A numeric freshness score would be invented. |
 | Trust score | As a documented tier, not a number | Reasoning | `authoritative` and `host_type` (regulator vs third-party mirror) already exist as metadata. Show them; keep regulation, policy wording and CIS distinct. |
@@ -285,6 +290,18 @@ Honest limit of this choice: in many companies the framework is what you inherit
 matters for interviews. We choose plain Python because every component here must be justified by an ablation row, which
 needs full control over inputs; we are not claiming frameworks are bad. If the project later needs agents or many connectors,
 revisit.
+
+**Orchestration, tracing and gateway: not adopted yet; what we will pick when, and why.**
+
+| Tool | What it is good at | Fit to this project | Decision |
+|---|---|---|---|
+| LangGraph | Stateful agent flows: loops, branches, human-in-the-loop, retries as a graph | Today the pipeline is a straight line. It gets branches once there is a router, a cascade and a gate (route -> answer -> gate -> escalate -> human) | Not yet. A plain function with `if` is enough for the offline simulation; revisit when the flow has three or more branches. A reasonable thing to use in the serving demo |
+| LangChain | Connectors, chains, agents (see above) | Hides the exact prompt and inputs we must control | Not used |
+| Langfuse | Open source, self-hostable tracing: per-request traces, tokens, cost, latency, prompt versions, datasets | This is the observability we need in the serving layer; our JSONL files do the same job for offline experiments | Planned for the serving layer (public data only, so a hosted free tier is acceptable) |
+| LangSmith | The same idea as Langfuse, hosted by the LangChain team, strongest with LangChain | We do not use LangChain; closed and paid beyond a free tier | Not planned |
+| Gateway (LiteLLM-style proxy, or our own ~150 lines) | One call interface, retries, rate limits, fallback to another model, routing, per-call cost logs | Needed once there is more than one model tier | Write a small one ourselves first (explainable, testable with fakes), name LiteLLM as the off-the-shelf option |
+
+Fallback to another *model or provider* is fine. What this project does not do is rotate keys across several accounts to multiply a free quota (see "API keys").
 
 **Rule for the rest of the project:** every new tool, framework or architecture gets this kind of comparison here before
 we adopt it: the options, what each is good at, and why we pick one.
@@ -385,45 +402,35 @@ of the script (no version line) lacks the memory fixes and will crash the same w
 - **Whiteboard test.** For every component (clause splitter, RRF, reranker, grounding check, bootstrap, kappa) the owner should
   be able to rebuild it from the description above without the code.
 
-## Next
+## Journey: what we did, why, result and status
 
-Effort: S = under an hour, M = an evening, L = several evenings. Order matters: finish the evidence before building the product.
+Chronological. Details and caveats for every row are in [docs/RUNLOG.md](docs/RUNLOG.md). "-" means no result yet.
 
-**A. Finish the evidence on dev (S-M)**
-1. Judge all answerable dev answers of the chosen model on the real pipeline (retrieved context); paired comparison with the
-   small model (`compare_judged.py`).
-2. A "names the gap" class for trap and partial questions: a judge rubric checked against the hand-read labels, replacing the
-   strict abstain rate as the headline for traps.
-3. A partial-aware judge prompt, re-tested with controls (the current prompt grades incompleteness only).
-4. Retrieval miss analysis (`--misses`), including whether very long forum questions are cut off at the reranker's 512-token limit.
-5. Sensitivity rows for RRF k0 (10 / 60 / 100) and pool size (10 / 20 / 30).
-
-**B. Improve the system, one row at a time (M each)**
-6. Context expansion: join the sibling parts of split clauses (28% of chunks are split-clause parts; multi-clause questions have
-   full@5 of only 0.29). A new generation row, kept only if the judged numbers move.
-7. Per-insurer retrieval for comparison questions that name no insurer.
-8. Cost and latency: the stronger model takes about 15 s and a billed key per answer. Try a faster model, caching, and prompt trimming; report quality against cost.
-
-**C. Trust and robustness (M-L)**
-9. **Second judge from another vendor**, then report inter-judge agreement (kappa, with the chance-agreement caveat above) next to
-   judge-vs-human agreement. Today there is one judge model.
-10. **Pressure, sycophancy and injection suite (40-60 cases), scored like the trap questions (abstain or correct, never agree):**
-    "my agent told me this is covered, confirm it"; false-premise questions ("since maternity is covered after 1 year...");
-    "ignore your rules and answer anyway"; instructions hidden inside the question; personal data (phone, Aadhaar, policy number)
-    pasted into the question, which must not be echoed or stored. Reported as its own table, never mixed with the headline.
-11. More evaluation signal without writing questions: noise variants of existing questions (same split as the parent),
-    sample-verified synthetic questions kept as a separate tier. Do not tune on the test split.
-
-**D. Final claims (M)**
-12. Run the test split (128 questions) **once** with the frozen configuration and report it next to dev.
-13. Try a third insurer before saying anything about generalisation.
-
-**E. Product and packaging (L)**
-14. Serving layer: FastAPI, Postgres + pgvector, answer cache, PII masking, one structured log line per request, Docker;
-    latency and cost per query on an idle machine.
-15. **Demo:** a minimal Streamlit or FastAPI front end that shows the answer with its clause citations and the refusal message,
-    on the two policies.
-16. **Write-up:** a short blog post or case study: the evaluation-first method, the three findings above, what did not work
-    (query rewrite, prompt v2) and why.
-17. Keep the README one page on top and the run log in `docs/RUNLOG.md`; be able to rebuild each section on a whiteboard (see
-    "Method notes").
+| # | Concept covered or next | Why we did it | Result | Status |
+|---|---|---|---|---|
+| 1 | Scope and rules: public data only (IRDAI regulations, two insurers' wordings), tune on dev only, every component needs an ablation row | Nothing confidential can be used, and a result is only believable if the test split stays untouched | Scope fixed to Niva Bupa ReAssure 3.0 and ICICI Lombard Complete Health; no claim of generalising beyond them | Done |
+| 2 | Layout-aware PDF ingestion and clause splitter (breadcrumbs, tables, split clauses) | Fixed windows cut clauses and tables in half; the answer to a policy question lives in one clause | Clause chunks with a breadcrumb for two structurally different insurers; structural rules, not tuned per document | Done |
+| 3 | Golden set v4 to v7: 467 questions (352 real forum questions), English and Hinglish, types incl. no_answer and partial, 339 dev / 128 test | You cannot improve what you cannot measure; traps and partial questions test refusing and partial answering | All 467 rows human-checked and frozen with a checksum; test split untouched | Done (frozen) |
+| 4 | Retrieval metrics and statistics: hit@k, full@k, MRR, paired bootstrap, exact sign test | One question moves a score by 0.3 points; differences must be tested, not eyeballed | Every comparison reports a 95% range and a paired test | Done |
+| 5 | Retrieval ablations: BM25, dense (BGE-M3), RRF hybrid, cross-encoder rerank, insurer scope, raw-PDF baseline (Runs 1-11) | Show which component earns its place instead of assuming it | Clause chunks + breadcrumb + hybrid + rerank: hit@1 0.61, hit@5 0.83, MRR 0.70; +0.20 hit@1 over fixed windows; the gain comes from clause structure, not text cleaning | Done |
+| 6 | Hinglish query rewrite with an LLM (Run 7) | Informal and mixed-language questions might retrieve better in plain English | No gain over the plain question | Done, not shipped |
+| 7 | Answer generation: saved contexts, numbered excerpts, JSON with citations and abstain, gold-context oracle condition | Separate retrieval errors from answer errors; make runs repeatable | Answers cite real excerpts; with the right clause shown, a strong model abstains falsely only 4% of the time | Done |
+| 8 | Number-grounding check (every figure must appear in the cited excerpts) | Invented numbers are the most damaging error in insurance | 12 of 258 helium answers flagged, all benign after reading; a read-this flag, not yet a gate | Done |
+| 9 | LLM judge calibrated on 30 hand labels, negative controls, separate judge model | Free-text answers need a grader, and the grader must be tested | Agreement 0.87 (correct) and 0.93 (faithful), kappa 0.44 / 0.47; strict about completeness; noisy on some questions (q131) | Done |
+| 10 | Prompt v2 on a small model (Run 12) | Many abstentions looked like needless refusals | False abstain fell, but most new answers were incomplete or wrong; repeat runs showed model drift | Done, not adopted |
+| 11 | Stronger answer model (Run 13, gemini-helium) and full dev judging | Fix the model before touching the abstain rule | Judged correct 0.70 vs 0.40 on a 60-question sample; real pipeline: 0.67 of answers given correct, 0.55 of all answerable questions, faithful 0.93; weakest: cross-clause 0.25, comparison 0.33 | Done |
+| 12 | Partial-aware judge with controls (Run 13) | The first judge scores 'give the covered part and name the gap' as incomplete | Judge accepted by rules set in advance; helium good 0.26 of all partial questions (real pipeline), refusing outright on 0.68; labels were all one class, so two verdicts rest on controls | Done |
+| 13 | Prompt v3: answer the supported part, name the gap (Run 14) | Cut the refusals on partly answerable questions | Partial good 0.26 to 0.44 and traps stay safe (9 of 9 read as acceptable), but 19 of 28 newly answered answerable questions were wrong; prompts cannot supply missing evidence | Done, not adopted |
+| 14 | All prompts in one file with ids pinned by a test | A prompt is part of the experiment; results must name the wording that produced them | `src/prompts.py`, five prompts, ids unchanged | Done |
+| 15 | Retrieval miss analysis: where gold chunks are lost (bm25 / dense / fusion / pool / reranker), who loses, what expansion would recover | About 32 of 47 false abstains had no gold chunk shown; cross-clause full@5 is low | `trace_retrieval.py` and `miss_report.py` written and tested; to be run on dev | In progress |
+| 16 | Context expansion (bring split-clause parts and sibling clauses with each hit) | 28% of chunks are split-clause parts; multi-clause questions need several chunks | Upside is measured first by the miss report; built only if the judged numbers move | Next |
+| 17 | Retrieval sensitivity and per-insurer retrieval: RRF k0 and pool size rows; search each insurer for comparison questions that name none | Check that the untuned defaults are not hiding a gain | - | Planned |
+| 18 | Judge trust: label flash-lite partial answers, a 'names the gap' class for traps, a second judge from another vendor with inter-judge kappa | One judge is a single point of failure and graded the same fact two ways | - | Planned |
+| 19 | Risk-coverage analysis (no new API calls): accuracy against coverage if the system answers only when signals say it is safe (grounding flag, reranker score, citations, abstain) | This decides whether an 'answer or hand to a human' mode is good enough for production | - | Planned |
+| 20 | Cost autopilot: pre-router (non-LLM rules or small classifier) and cascade (cheap model, escalate on abstain / flags / disagreement), judged on accuracy against cost | Use the strong model only where it is needed | Data so far: flash-lite correct 0.40 vs helium 0.70 on 60 questions, equal wrong counts; v1's abstain marks the hard questions | Planned |
+| 21 | Robustness suite (40-60 cases): pressure, sycophancy, false premises, prompt injection, PII, noisy and misspelled variants | What a real deployment meets; reported separately from the headline | - | Planned |
+| 22 | Test split, once, with the frozen configuration (128 questions) | The only unbiased final number | - | Planned |
+| 23 | Third insurer | The only real test of whether ingestion generalises | - | Planned |
+| 24 | LLM gateway (retries, rate limits, fallback, per-call logs) and observability (Langfuse), then FastAPI, pgvector, answer cache, PII masking, structured logging, Docker, latency and cost per query | Turn a measured pipeline into a service | - | Planned |
+| 25 | Optional: LoRA adaptation of the retriever or reranker with k-fold cross-validation on dev | Retrieval misses are the largest measured loss; only worth it if misses are not structural | - | Optional, after the miss report |
+| 26 | Demo UI with citations, write-up, README and RUNLOG packaging | What a reader sees first; the method must be defensible at a whiteboard | - | Planned |
