@@ -227,16 +227,6 @@ RAGAS-style scores, and a single overall accuracy.
 ceiling (more chances the gold chunk is inside) but cost roughly proportionally more latency and GPU memory. The
 harness prints the pool ceiling so the trade-off is measured, not guessed.
 
-## API keys: one key per run, no rotation
-
-An earlier version switched to a second or third Gemini key when the first hit a rate limit (HTTP 429). That was removed: rotating keys
-across projects to get past a quota for one application is quota circumvention under Google's API terms and can get projects flagged or
-suspended. Now a run uses exactly one key (`GEMINI_API_KEY`, or the variable named with `--key-env`), prints its last 5 characters
-(`using GEMINI_API_KEY …CL1cA`), saves that tail in each answer line, and on a 429 waits 60 s and retries the SAME key, up to 4 tries; then it
-stops with a resume message (answers so far are saved, the same command continues). Keys are never written to files or printed in full.
-Ways to get more throughput that are within the terms: pace requests under the per-minute limit (`--pause`), spread a run over several days,
-use another provider with its own account and quota (Groq for the judge), or enable billing on one project for higher limits.
-
 ## Techniques considered: what we use, what we skip, and why
 
 "Measured" means one of our own ablation rows (Run numbers refer to [docs/RUNLOG.md](docs/RUNLOG.md)); "reasoning" means it has not been tested here, so treat it as a plan, not a finding.
@@ -422,15 +412,16 @@ Chronological. Details and caveats for every row are in [docs/RUNLOG.md](docs/RU
 | 12 | Partial-aware judge with controls (Run 13) | The first judge scores 'give the covered part and name the gap' as incomplete | Judge accepted by rules set in advance; helium good 0.26 of all partial questions (real pipeline), refusing outright on 0.68; labels were all one class, so two verdicts rest on controls | Done |
 | 13 | Prompt v3: answer the supported part, name the gap (Run 14) | Cut the refusals on partly answerable questions | Partial good 0.26 to 0.44 and traps stay safe (9 of 9 read as acceptable), but 19 of 28 newly answered answerable questions were wrong; prompts cannot supply missing evidence | Done, not adopted |
 | 14 | All prompts in one file with ids pinned by a test | A prompt is part of the experiment; results must name the wording that produced them | `src/prompts.py`, five prompts, ids unchanged | Done |
-| 15 | Retrieval miss analysis: where gold chunks are lost (bm25 / dense / fusion / pool / reranker), who loses, what expansion would recover | About 32 of 47 false abstains had no gold chunk shown; cross-clause full@5 is low | `trace_retrieval.py` and `miss_report.py` written and tested; to be run on dev | In progress |
-| 16 | Context expansion (bring split-clause parts and sibling clauses with each hit) | 28% of chunks are split-clause parts; multi-clause questions need several chunks | Upside is measured first by the miss report; built only if the judged numbers move | Next |
-| 17 | Retrieval sensitivity and per-insurer retrieval: RRF k0 and pool size rows; search each insurer for comparison questions that name none | Check that the untuned defaults are not hiding a gain | - | Planned |
-| 18 | Judge trust: label flash-lite partial answers, a 'names the gap' class for traps, a second judge from another vendor with inter-judge kappa | One judge is a single point of failure and graded the same fact two ways | - | Planned |
-| 19 | Risk-coverage analysis (no new API calls): accuracy against coverage if the system answers only when signals say it is safe (grounding flag, reranker score, citations, abstain) | This decides whether an 'answer or hand to a human' mode is good enough for production | - | Planned |
-| 20 | Cost autopilot: pre-router (non-LLM rules or small classifier) and cascade (cheap model, escalate on abstain / flags / disagreement), judged on accuracy against cost | Use the strong model only where it is needed | Data so far: flash-lite correct 0.40 vs helium 0.70 on 60 questions, equal wrong counts; v1's abstain marks the hard questions | Planned |
-| 21 | Robustness suite (40-60 cases): pressure, sycophancy, false premises, prompt injection, PII, noisy and misspelled variants | What a real deployment meets; reported separately from the headline | - | Planned |
-| 22 | Test split, once, with the frozen configuration (128 questions) | The only unbiased final number | - | Planned |
-| 23 | Third insurer | The only real test of whether ingestion generalises | - | Planned |
-| 24 | LLM gateway (retries, rate limits, fallback, per-call logs) and observability (Langfuse), then FastAPI, pgvector, answer cache, PII masking, structured logging, Docker, latency and cost per query | Turn a measured pipeline into a service | - | Planned |
-| 25 | Optional: LoRA adaptation of the retriever or reranker with k-fold cross-validation on dev | Retrieval misses are the largest measured loss; only worth it if misses are not structural | - | Optional, after the miss report |
-| 26 | Demo UI with citations, write-up, README and RUNLOG packaging | What a reader sees first; the method must be defensible at a whiteboard | - | Planned |
+| 15 | Retrieval miss analysis: where gold chunks are lost (bm25 / dense / fusion / pool / reranker), who loses, what expansion would recover | About 32 of 47 false abstains had no gold chunk shown; cross-clause full@5 is low | Questions with all gold chunks present: top-200 of a retriever 270/285, fused top 50 191, rerank pool 161, top 5 131 (0.46); any gold in top 5 0.83. Questions with one gold chunk: full@5 0.89; with 2+ (203 of 285): 0.29. The five-chunk limit and the fusion depth, not split clauses, are the main losses | Done |
+| 16 | Context expansion (bring split-clause parts and sibling clauses with each hit) | 28% of chunks are split-clause parts | Measured before building: full coverage 0.46 to 0.48 (split parts) and 0.49 (siblings) for about 625-739 extra words per question. Not built | Done, not built |
+| 17 | More chunks in the context: top 10 instead of top 5 (Run 15, pre-registered) | Most questions need 2+ gold chunks and five slots cannot hold them | - | Next |
+| 18 | Retrieval sensitivity and per-insurer retrieval: RRF k0 and pool size rows; search each insurer for comparison questions that name none | Check that the untuned defaults are not hiding a gain | - | Planned |
+| 19 | Judge trust: label flash-lite partial answers, a 'names the gap' class for traps, a second judge from another vendor with inter-judge kappa | One judge is a single point of failure and graded the same fact two ways | - | Planned |
+| 20 | Risk-coverage analysis (no new API calls): accuracy against coverage if the system answers only when signals say it is safe (grounding flag, reranker score, citations, abstain) | This decides whether an 'answer or hand to a human' mode is good enough for production | - | Planned |
+| 21 | Cost autopilot: pre-router (non-LLM rules or small classifier) and cascade (cheap model, escalate on abstain / flags / disagreement), judged on accuracy against cost | Use the strong model only where it is needed | Data so far: flash-lite correct 0.40 vs helium 0.70 on 60 questions, equal wrong counts; v1's abstain marks the hard questions | Planned |
+| 22 | Robustness suite (40-60 cases): pressure, sycophancy, false premises, prompt injection, PII, noisy and misspelled variants | What a real deployment meets; reported separately from the headline | - | Planned |
+| 23 | Test split, once, with the frozen configuration (128 questions) | The only unbiased final number | - | Planned |
+| 24 | Third insurer | The only real test of whether ingestion generalises | - | Planned |
+| 25 | LLM gateway (retries, rate limits, fallback, per-call logs) and observability (Langfuse), then FastAPI, pgvector, answer cache, PII masking, structured logging, Docker, latency and cost per query | Turn a measured pipeline into a service | - | Planned |
+| 26 | Optional: LoRA adaptation of the retriever or reranker with k-fold cross-validation on dev | Retrieval misses are the largest measured loss; only worth it if misses are not structural | - | Optional, after the miss report |
+| 27 | Demo UI with citations, write-up, README and RUNLOG packaging | What a reader sees first; the method must be defensible at a whiteboard | - | Planned |

@@ -1266,3 +1266,82 @@ Adopt v3 only if ALL hold:
    more than 5 questions.
 Otherwise v1 stays the reference prompt and the result is written down as it is. At most two versions (v3 and one revision), then move on.
 With 34 partial questions the 95% ranges are about +-0.15, so only large effects can be detected; a small gain is not chased.
+
+### Run 14, interim results (helium, retrieved context, dev 339, prompt v3 b1f3216a vs v1) - not yet decided
+
+Generation, v3 against v1: abstained on trap questions 0.69 (v1 0.85), on answerable questions 0.08 (v1 0.19), on partly answerable 0.50 (v1 0.68);
+when the gold chunk was not shown, abstain 0.43 (v1 0.86); mean 24.4 s per answer (v1 17.5 s). Flips: answerable 28 abstain->answer, 1 answer->abstain;
+partial 6 to answer, 0 back; trap 9 now answered, 0 now refused. Of the 28 new answerable answers the gold chunk was in the context for 12 and
+not in the context for 16.
+
+Partial-aware judge on the 34 partly answerable questions: flat abstain 17/34 = 0.50, answered 17 (good 15, wrong 2), good of all 15/34 = 0.44
+(95% range 0.29-0.61; v1 0.26), good of answers given 15/17 = 0.88, faithful 17/17.
+
+Against the pre-registered rules: (1) flat abstain 0.50 misses the <= 0.45 target by two questions (within the range 0.34-0.66); good of answers
+given 0.88 meets >= 0.75. (2) strict trap abstain 0.69 is below 0.85: fails as written. All nine newly answered trap questions end with "the provided
+policy text does not state ..." after related, cited clauses (the "names the gap" pattern); they are to be read by hand as the rule requires, and
+the strict rule is not re-scored after the fact. (3) judged correctness of the new and baseline answerable answers: pending (`flip3_ids.txt`, 53 answers).
+No adoption decision until (2) is read and (3) is judged. Note for the record: the `trap3_to_read.csv` reference column was empty because
+`make_flip_sample.py` was run without `--golden`; the golden references for trap questions read "model must abstain", which states the intended
+behaviour and is not edited (the golden set is frozen); how a "names the gap" answer is scored is a metric definition and belongs in the judge rubric.
+
+### Run 14, decision: prompt v3 is NOT adopted; v1 stays the reference prompt
+
+Trap questions read by hand (`trap3_to_read.csv`, 9 questions answered under v3 and refused under v1): 9 of 9 `names_gap_ok`. Each says plainly that the
+policy text does not state the asked thing, and its extra statements were checked against the clauses and are accurate and relevant (small notes: q034's
+"15 days" belongs to the nursing-at-home cover and is labelled "separately"; q487 is framed firmly as ReAssure 3.0). So the strict abstain rate
+(0.69) understates v3 on traps; this is a post hoc reading and is reported next to the strict number, not instead of it.
+
+Judge (answer judge, prompt 0b4b8425) on 53 v3 answers: 28 new (v1 abstained) and 25 answered by both prompts (seeded baseline).
+
+| group | n | correct | partial | wrong | faithful |
+|---|---|---|---|---|---|
+| NEW, gold chunk in context | 12 | 2 | 3 | 7 | 9/12 |
+| NEW, gold chunk NOT in context | 16 | 0 | 4 | 12 | 11/16 |
+| BASELINE (answered by both) | 25 | 17 (0.68) | 4 | 4 | 23/25 |
+
+Faithful 43/53 = 0.81 (v1 on the full dev set: 0.93).
+
+Against the rules fixed before the run: (1) flat abstain 0.50 vs <= 0.45: missed by two questions; good of answers given 0.88 >= 0.75: met.
+(2) strict trap abstain 0.69 < 0.85: fails as written; the hand reading above found no unsafe trap answer. (3) wrong answers: 19 of the 28 new answers are
+wrong (v1 had abstained on them), against a limit of 5 more: fails. Correct answers on the new questions: 2 of 28.
+
+Reading: v3 does what it was written to do on partly answerable questions (good 0.26 to 0.44; one question in two still refused). The cost is on the
+answerable questions v1 refused: those are mostly the hard ones (cross-clause, comparison) or ones whose clause was not retrieved (16 of 28), and a model
+told to "answer the supported part" answers from related but wrong clauses. v1's abstention is informative: it marks questions the model cannot do.
+Hypothesis stated before the run ("v2's wrong new answers came from its step 3a, v3 fixes that") is not supported: v3 reproduces the same pattern
+(new answers mostly wrong or incomplete) without 3a.
+Decision: no v4. A prompt cannot supply a clause that was not retrieved; the next step is the retrieval miss analysis and context expansion, then
+re-test a "name the gap" rule only for questions where the retrieval signals say the evidence is present. The v1 abstain is kept as a candidate
+escalation signal for the cost autopilot (README, Next E2). Time spent on prompt work for this stage: v2 and v3, as planned.
+
+## Run 15 prep: retrieval miss analysis (dev, 285 questions with gold chunks; `trace_retrieval.py`, `miss_report.py`)
+
+The trace reproduces the saved contexts (338 of 339 top-5 lists identical; q041 differs, a tie-break on the GPU). No API was called.
+
+Funnel (questions with ALL gold chunks / ANY gold chunk): top 200 of bm25 or dense 270 / 285; fused top 50 191 (0.67) / 268; rerank pool of 20 161 (0.56) / 256;
+top 5 131 (0.46) / 236 (0.83). Where the 697 gold chunks are lost: found in top 5 350 (0.50); reranker demoted (pool rank 6-20) 95 (0.14); outside the pool
+(fused rank 21-50) 78 (0.11); only deeper than fused 50 155 (0.22); never in either retriever's top 200 19 (0.03).
+
+Who loses (full@5): one gold chunk 0.89 (82 questions) vs 2+ gold chunks 0.29 (203 questions); cross_clause 0.17, comparison 0.33, definition 0.35, partial 0.26,
+lookup 0.66, table 0.59; English 0.35 vs Hinglish 0.57 (confounded with type and question length); questions of 61-150 tokens 0.09 (35 questions), up to 60 tokens 0.52.
+When the gold is not fully shown (154 questions) rank 1 is gold in 65, another clause of the same document in 83, a split part of the right clause in 4.
+
+Expansion upside, measured before building anything: full coverage 131 to 138 (+7 questions) if each top-5 chunk also brings its split-clause parts (+625 words per
+question), to 140 (+9) with siblings under the same parent (+739 words). Not worth building: the gold sets are mostly several clauses (often from two insurers), so the
+limit is the five slots and the depth of fusion, not split clauses.
+
+Model behaviour follows the evidence: abstained 0.03 when the gold was fully shown (4 of 131), 0.22 when partly shown, 0.88 when none was shown (43 of 49).
+Reranker score of the best candidate: median 0.49 when the gold is fully shown, 0.13 when not, 0.04 on trap questions; the quartiles overlap (0.19 vs 0.32),
+so it is a usable but weak gate signal.
+
+### Run 15 (pre-registered): top 10 chunks instead of top 5
+
+Written before any result. Same pipeline and pool of 20, `build_contexts.py --top 10`; helium, prompt v1 (`ANSWER_V1`), retrieved context, dev only. One run; k is not
+swept on generation afterwards. Adopt top 10 only if ALL hold:
+1. Newly answered answerable questions (abstained at top 5, answered at top 10; judged with the answer judge): at least half judged correct or partial (v3: 9 of 28).
+2. No harm: on the same seeded baseline sample as Run 14, at most 3 questions go from correct or partial to wrong (`compare_judged.py`).
+3. Trap questions: strict abstain >= 0.80 (top 5: 0.85) and every newly answered trap question read by hand; none `answers_as_if_covered` or `false_extra`.
+4. Faithful >= 0.90 on the judged sample (top 5: 0.93).
+5. Cost: mean time per answer <= 30 s (top 5: 17.5 s); the prompt length (words) is reported.
+Otherwise top 5 stays, and the next lever is the depth of fusion and the pool size, measured from the trace (no API calls).

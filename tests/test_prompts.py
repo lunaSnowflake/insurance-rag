@@ -18,6 +18,7 @@ def test_prompt_ids_are_unchanged_so_saved_results_stay_valid():
     # these ids are stored in the answer and judged files already produced; moving the text must not change them
     assert sha(PR.ANSWER_V1) == "72a9695b" and sha(PR.ANSWER_V2) == "94e2ce9b"
     assert sha(PR.ANSWER_V3) == "b1f3216a"
+    assert sha(PR.ANSWER_BATCH_V1) == "79f1a824"
     assert sha(PR.JUDGE_ANSWER) == "0b4b8425" and sha(PR.JUDGE_PARTIAL) == "a3b2a622"
     assert hashlib.sha1(PR.REWRITE.encode()).hexdigest()[:8] == "58ba0cc3"
 
@@ -29,7 +30,7 @@ def test_modules_use_the_texts_from_prompts_py():
 
 
 def test_every_prompt_fills_in_with_its_fields_and_leaves_no_placeholder():
-    fields = {"ANSWER_V1": dict(context="C", question="Q"), "ANSWER_V2": dict(context="C", question="Q"), "ANSWER_V3": dict(context="C", question="Q"),
+    fields = {"ANSWER_V1": dict(context="C", question="Q"), "ANSWER_V2": dict(context="C", question="Q"), "ANSWER_V3": dict(context="C", question="Q"), "ANSWER_BATCH_V1": dict(n=2, blocks="B"),
               "REWRITE": dict(question="Q"),
               "JUDGE_ANSWER": dict(question="Q", reference="R", answer="A", excerpts="E"),
               "JUDGE_PARTIAL": dict(question="Q", reference="R", answer="A", excerpts="E")}
