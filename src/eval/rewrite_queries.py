@@ -33,6 +33,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 import socket
+import http.client
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import prompts as PR  # noqa: E402
@@ -104,7 +105,7 @@ KEY_TAG = {"tail": ""}     # set by callers so the "provider busy" lines say whi
 
 
 def post_json(url, headers, body, retries=5, sleep=time.sleep, opener=urllib.request.urlopen, timeout=180.0):
-    """POST JSON. On rate limits / overload (429, 5xx) or transient timeouts, wait and retry."""
+    """POST JSON. On rate limits / overload (429, 5xx) or transient socket/network errors, wait and retry."""
     data = json.dumps(body).encode()
     for attempt in range(retries):
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers})
@@ -120,12 +121,12 @@ def post_json(url, headers, body, retries=5, sleep=time.sleep, opener=urllib.req
                 sleep(wait)
                 continue
             raise RuntimeError(f"HTTP {e.code} from provider: {e.read().decode(errors='replace')[:300]}")
-        except (urllib.error.URLError, socket.timeout, TimeoutError) as e:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, socket.timeout) as e:
             reason = getattr(e, "reason", e)
             if attempt < retries - 1:
                 wait = min(60, 2 ** attempt * 2)
                 key_note = f", key {KEY_TAG['tail']}" if KEY_TAG["tail"] else ""
-                write(f"  network timeout ({reason}{key_note}); waiting {wait:.0f}s, retry {attempt + 2}/{retries}")
+                write(f"  network error ({reason}{key_note}); waiting {wait:.0f}s, retry {attempt + 2}/{retries}")
                 sleep(wait)
                 continue
             raise RuntimeError(f"network error: {reason}")

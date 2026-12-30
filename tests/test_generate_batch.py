@@ -129,3 +129,22 @@ def test_ids_file_and_test_split_guard(tmp_path, monkeypatch):
     t.write_text(json.dumps({"_meta": {"split": "test"}}) + "\n")
     with pytest.raises(SystemExit, match="refusing"):
         B.main(["--contexts", str(t), "--provider", "echo", "--batch-size", "2", "--out", str(tmp_path / "y.jsonl")])
+
+
+def test_generate_answers_batch_size_switch(tmp_path, monkeypatch):
+    c = setup(tmp_path, 4)
+    calls = []
+    monkeypatch.setitem(G.PROVIDERS, "echo", (lambda m, k, p, **kw: (calls.append(p.count("=== Question id:")), reply_for(p))[1], None))
+    base = ["--contexts", str(c), "--provider", "echo", "--pause", "0"]
+    G.main(base + ["--batch-size", "2", "--out", str(tmp_path / "b.jsonl")], sleep=lambda s: None)
+    meta, done = G.load_answers(tmp_path / "b.jsonl")
+    assert calls == [2, 2] and meta["batch_size"] == 2 and len(done) == 4                    # batch mode: 2 calls of 2 questions
+    with pytest.raises(SystemExit, match="does not work with --prompt v2"):
+        G.main(base + ["--batch-size", "2", "--prompt", "v2", "--out", str(tmp_path / "x.jsonl")])
+    with pytest.raises(SystemExit, match="use a new --out file"):                                 # an old one-per-call file is never continued in batch mode
+        o = tmp_path / "single.jsonl"
+        G.main(base + ["--out", str(o)], sleep=lambda s: None)
+        G.main(base + ["--batch-size", "2", "--out", str(o)], sleep=lambda s: None)
+    calls.clear()
+    G.main(base + ["--batch-size", "1", "--out", str(tmp_path / "one.jsonl")], sleep=lambda s: None)
+    assert calls and set(calls) == {0}                                              # --batch-size 1: one question per call, as before

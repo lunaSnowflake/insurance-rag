@@ -293,7 +293,25 @@ def main(argv=None, sleep=time.sleep):
     ap.add_argument("--allow-test", action="store_true")
     ap.add_argument("--show", type=int, default=0, metavar="N", help="print the first N answers next to the reference answers")
     ap.add_argument("--golden", type=Path, help="needed only for --show (reference answers)")
+    ap.add_argument("--batch-size", type=int, default=None, metavar="B",
+                    help="EXPERIMENT (Run 16): answer B questions per call to fit a daily request limit (hands over to generate_answers_batch.py). "
+                         "Not given or 1 = one question per call, as before. Needs prompt v1 and its own --out file; see docs/RUNLOG.md Run 16")
     a = ap.parse_args(argv)
+    if a.batch_size and a.batch_size > 1:
+        bad = [n for n, on in (("--prompt " + a.prompt, a.prompt != "v1"), ("--retry-failed", a.retry_failed), ("--show", a.show)) if on]
+        if bad:
+            raise SystemExit(f"--batch-size does not work with {', '.join(bad)} (batch mode answers with prompt v1 only; use a new --out file)")
+        import generate_answers_batch as BT          # imported here: that module imports this one
+        args = ["--contexts", str(a.contexts), "--provider", a.provider, "--context", a.context, "--batch-size", str(a.batch_size),
+                "--out", str(a.out), "--pause", str(a.pause), "--format-retries", str(a.format_retries)]
+        for flag, val in (("--model", a.model), ("--key-env", a.key_env), ("--ids", a.ids), ("--limit", a.limit)):
+            if val is not None:
+                args += [flag, str(val)]
+        if a.max_tokens != MAX_TOKENS:
+            args += ["--max-tokens", str(a.max_tokens)]
+        if a.allow_test:
+            args.append("--allow-test")
+        return BT.main(args, sleep=sleep)
     load_env()
 
     cmeta, recs = load_contexts(a.contexts)

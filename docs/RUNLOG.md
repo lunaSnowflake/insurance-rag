@@ -1345,3 +1345,76 @@ swept on generation afterwards. Adopt top 10 only if ALL hold:
 4. Faithful >= 0.90 on the judged sample (top 5: 0.93).
 5. Cost: mean time per answer <= 30 s (top 5: 17.5 s); the prompt length (words) is reported.
 Otherwise top 5 stays, and the next lever is the depth of fusion and the pool size, measured from the trace (no API calls).
+
+## Run 16 (pre-registered experiment): several questions per call, to fit a free-tier daily request limit
+
+Why: the free tier of the helium model allows 20 requests a day (250k tokens a minute, 5 requests a minute), so one question per call cannot finish a 339-question dev
+run. Packing B questions into one call would need 339 / B calls. It changes what the model sees, so it is an experiment on the model's behaviour, not a free speed-up.
+Headline numbers keep coming from one question per call on the billed key; production would also answer one question at a time.
+
+Code: `generate_answers_batch.py`, prompt `ANSWER_BATCH_V1` (id 79f1a824). Rules 1-7 are v1's, word for word (a test checks it); each question has its own excerpts
+numbered from [1], the reply is a JSON list with one object per question id. Same record format as the one-per-call files, so the judges read it unchanged. A reply cut off
+at the output limit is split in halves and asked again; a missing or malformed question is asked again in a smaller batch.
+
+Data: the 60-question stratified sample (`model_sample_60.txt`) and the 54 dev trap questions, top-5 retrieved context (`dev_v6_top5.jsonl`), helium, free key,
+batch size 10 (12 calls). Baseline: the existing one-per-call helium answers on the same questions (`dev_v6_retrieved_ghelium.jsonl`, judged in `dev_retrieved_ghelium.jsonl`).
+Batching is accepted for exploratory dev comparisons only if ALL hold (written before any result):
+1. Every question gets a valid parsed answer after the retries, and no invented citation numbers (bad_citations 0).
+2. Answer-or-abstain decisions agree with the one-per-call run on at least 54 of the 60 sample questions; trap strict abstain >= 0.80 (one per call: 0.85).
+3. Judged on the 60 (answer judge, `compare_judged.py`): correct no more than 3 lower than one per call, wrong no more than 3 higher, faithful of answered >= 0.90.
+4. Every answer the grounding check flags is read by hand; none uses a figure that belongs to another question in the same call.
+If all hold, a second run with batch size 20 (3 calls) may be tried. If any fails, batching is rejected for this model and the failure is written down. Even when accepted, any
+configuration chosen with batched runs is confirmed once with one question per call before it is reported.
+With 60 questions only large shifts (about 10 points) can be seen: passing means "no visible harm", not "equivalent".
+
+### Run 16 results (batch size 10, helium, free key, top-5 retrieved context, dev)
+
+Plan changes made before the full-dev run (stated in the chat before any of its results; written here afterwards): B=20 was not tried (decision: stay on B=10); the check was
+widened from the 60-question sample to all 339 dev questions, with these rules: (1) at least 90% of answer-or-abstain decisions equal to one per call; (2) answerable abstention
+no more than 3 points higher; (3) trap strict abstain >= 0.80 and every newly answered trap read by hand; (4) 0 invalid replies and 0 invented citations; (5) of the flipped
+answerable questions that became answers, at least half judged correct or partial.
+
+Calls: 35 in total (60-sample 6, 54 traps 6, remaining 225 questions 23). Mean 9-16 s per answer (amortised).
+- 60-sample, judged (answer judge): correct 26, partial 18, wrong 4, faithful 46/48 (one per call, same 60: correct 24, wrong 9); paired sign test correct p=0.69, wrong p=0.125.
+  Decisions: 59/60 equal. Number grounding: 0 of 48 flagged.
+- All 339 dev: 15 decisions differ (4.4%): answerable 5 abstain->answer and 2 answer->abstain; partial 3 and 1; trap 2 and 2. Answerable abstained 47 -> 44 of 251; partial flat
+  abstain 23 -> 21 of 34; trap abstain 46/54 = 0.85 both. 0 unusable replies, 0 invented citations in 339.
+- Rule 3 hand-read of the 2 newly answered traps (q261, q487): both `names_gap_ok`.
+- Rule 5: the 5 answerable questions that became answers (q153, q303, q305, q338, q360) judged correct 1, partial 2, wrong 2; faithful 5/5 -> 3/5 correct or partial, bar met.
+- Partial questions answered by batched run read by hand (13): 12 good, 1 wrong (q481: the retrieved clause was cross-insurer portability, not same-insurer migration, so the
+  answer missed the reference's main point; it did say the plans are not in the excerpts. Label kept as the reader gave it, the stricter reading).
+
+Decision: ALL five rules pass. Batching at B=10 is accepted for EXPLORATORY dev comparisons on the free key (about 2 days per full dev run). It is not used for headline numbers; a
+configuration chosen with it is confirmed once with one question per call. Limits: one model, one prompt, one run (no repeat to measure run-to-run noise), judge noise on
+the paired comparison (the one-per-call grades come from an earlier judge run), B=20 untested.
+
+### Run 15 results: top 10 chunks instead of top 5 (batched, helium, free key, dev)
+
+Amendments made before the results were read (written afterwards): the run was done with batch size 10 (Run 16 config), so the matched baseline is the batched top-5 run
+(`dev_v6_retrieved_ghelium_batch10_all.jsonl`), not the one-per-call run; the per-answer time rule (5) cannot be applied under batching and is dropped. 54 one-per-call top-10
+answers exist from the earlier billed-key start (`dev_v6_retrieved_ghelium_k10.jsonl`); not used here.
+
+Counts (339 dev, top-5 batched -> top-10 batched): answerable abstain 44 -> 28 of 251; no answerable question lost its answer; partial decisions unchanged (21 flat abstains of 34); trap
+abstain 46 -> 44 of 54 = 0.815 (4 newly answered, 2 newly refused); answered-in-both questions citing more gold chunks 32, fewer 2. 0 unusable replies, 0 invented citations.
+Gold chunk in the context for 0.89 of answerable (was 0.85).
+
+Judged sample (16 new answers + 25 baseline answered in both, seed 7; answer judge 0b4b8425):
+- Rule 1, new answers: correct 6, partial 7, wrong 3 = 13 of 16 correct or partial (gold in context: 6/6/2 of 14; not in context: 0/1/1 of 2). PASS.
+- Rule 2, baseline regressions (correct or partial -> wrong): 2 (q031, q251); table: correct 21 -> 19 stay, 2 -> wrong, 2 partial -> correct. PASS (limit 3). Paired sign test correct p=0.11, wrong p=0.22.
+- Rule 3, traps: strict abstain 0.815 (>= 0.80). The 4 newly answered traps (q441, q448, q449, q467) read by hand: all `names_gap_ok`. PASS.
+- Rule 4, faithful >= 0.90: judge said 36/41 = 0.878 (top-5 on the 25 baseline: 24/25). STRICT FAIL. Hand-read of every answer the judge flagged unfaithful
+  (5 in top-10: q048, q057, q304, q316, q149; 1 in top-5: q348): all five top-10 flags were judge errors (uncited "the excerpts do not mention X" sentences; the product name
+  taken from chunk metadata, not the table text; a phrase that is verbatim in the cited chunk; a Hinglish gap note misread). The one top-5 flag (q348) is a real error: top-5 said the PED definition was not in
+  the excerpts, top-10 cited it. Caveat: only flagged answers were re-read, not the ones the judge passed, so the corrected figure (41/41) is not claimed as measured; the strict figure stays 0.878.
+- Rule 5: dropped (see above).
+- Partly answerable (13 answered by top-10, hand-read): 12 good, 1 wrong (q481, same retrieval miss as before: ICICI migration clause f.i.8 not retrieved even at top 10). Against top-5, top-10 read
+  as better in 10, tie or mixed in 2 (q235, q488), slightly worse in 1 (q482).
+
+Outcome: rules 1-3 pass, rule 4 fails on the registered number but every flagged item was a judge error on hand-read, so it is a judge-noise failure, not evidence of unfaithful answers.
+By the pre-registered "adopt only if ALL" wording top-10 is NOT adopted. Decision (owner): top-5 stays the default for now. Top-10 is the leading candidate: it removes about a third of the false abstains
+without losing an answer, at the price of 2 more trap answers (both harmless on reading) and longer prompts. Before adopting it needs (a) one unbatched confirmation on the billed key (the 54 saved
+answers can be continued with `generate_answers.py` without `--batch-size`), and (b) a judge that does not flag uncited absence statements or metadata-only facts (below).
+
+Finding for judge trust: the faithfulness judge sees only the cited excerpts without chunk metadata. 5 of 5 flags on top-10 answers were false alarms of three kinds: absence statements ("the excerpts
+do not mention X"), facts that come from chunk metadata (insurer and product name), and misread Hinglish gap notes. The correctness judge had the same kind of noise on q131. The faithfulness
+figures of all earlier runs may therefore be slightly low. Not changed now: a judge change needs a new calibration (30 labels and the controls) and a new id; planned under "Judge trust".
