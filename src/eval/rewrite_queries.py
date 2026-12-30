@@ -32,6 +32,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+import socket
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import prompts as PR  # noqa: E402
@@ -102,29 +103,32 @@ def _retry_after(err, now=time.time):
 KEY_TAG = {"tail": ""}     # set by callers so the "provider busy" lines say which key was used (last 5 characters only)
 
 
-def post_json(url, headers, body, retries=5, sleep=time.sleep, opener=urllib.request.urlopen):
-    """POST JSON. On rate limits / overload (429, 5xx) wait and retry: the server's Retry-After if it sends one, otherwise
-    3, 6, 12, 24 s. Anything else, or running out of attempts, raises."""
+def post_json(url, headers, body, retries=5, sleep=time.sleep, opener=urllib.request.urlopen, timeout=180.0):
+    """POST JSON. On rate limits / overload (429, 5xx) or transient timeouts, wait and retry."""
     data = json.dumps(body).encode()
     for attempt in range(retries):
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers})
         try:
-            with opener(req, timeout=60) as r:
+            with opener(req, timeout=timeout) as r:
                 return json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
             if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
                 wait = _retry_after(e)
                 wait = min(60, 2 ** attempt * 3) if wait is None else wait
-                write(f"  provider busy (HTTP {e.code}{', key ' + KEY_TAG['tail'] if KEY_TAG['tail'] else ''}); waiting {wait:.0f}s, retry {attempt + 2}/{retries}")
+                key_note = f", key {KEY_TAG['tail']}" if KEY_TAG["tail"] else ""
+                write(f"  provider busy (HTTP {e.code}{key_note}); waiting {wait:.0f}s, retry {attempt + 2}/{retries}")
                 sleep(wait)
                 continue
             raise RuntimeError(f"HTTP {e.code} from provider: {e.read().decode(errors='replace')[:300]}")
-        except urllib.error.URLError as e:
+        except (urllib.error.URLError, socket.timeout, TimeoutError) as e:
+            reason = getattr(e, "reason", e)
             if attempt < retries - 1:
-                sleep(2 ** attempt * 2)
+                wait = min(60, 2 ** attempt * 2)
+                key_note = f", key {KEY_TAG['tail']}" if KEY_TAG["tail"] else ""
+                write(f"  network timeout ({reason}{key_note}); waiting {wait:.0f}s, retry {attempt + 2}/{retries}")
+                sleep(wait)
                 continue
-            raise RuntimeError(f"network error: {e.reason}")
-
+            raise RuntimeError(f"network error: {reason}")
 
 def call_gemini(model, key, prompt, **kw):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
