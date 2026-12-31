@@ -63,7 +63,20 @@ def pick(items, n, seed=7):
     return sorted(chosen, key=lambda x: x["id"])
 
 
-def cited_text(cited):
+def excerpt_head(c):
+    """The header line the ANSWERER saw above an excerpt (insurer and plan | clause | title | page); same fields and order as generate_answers.format_context."""
+    return " | ".join(x for x in [
+        f"{c.get('insurer') or ''} {c.get('plan') or ''}".strip(),
+        f"clause {c['clause_number']}" if c.get("clause_number") else "",
+        c.get("clause_title") or "",
+        f"page {c['page_start']}" if c.get("page_start") else ""] if x)
+
+
+def cited_text(cited, header=False):
+    """The cited excerpts as text. header=False (default, used by the label sheet and judge v1) is unchanged: id, clause number, title. header=True (judge v2)
+    shows the header the answerer saw, so a judge can see which insurer and plan an excerpt belongs to."""
+    if header:
+        return "\n\n".join(f"[{c['chunk_id']}] {excerpt_head(c)}\n{c['text']}" for c in cited)
     return "\n\n".join(f"[{c['chunk_id']}] {c.get('clause_number') or ''} {c.get('clause_title') or ''}\n{c['text']}" for c in cited)
 
 

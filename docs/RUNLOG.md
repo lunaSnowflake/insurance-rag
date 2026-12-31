@@ -1465,3 +1465,45 @@ Run 15 rules re-checked under Qwen (same 41 ids; top-5 answers judged by Qwen on
 - Rule 2 (<= 3 regressions to wrong on the baseline): Qwen 0 (all 25 stay or improve: 3 partial -> correct); gpt-oss 2. Pass under both. Paired Qwen: correct B-only 7, A-only 0, p=0.016; wrong B-only 2 (q130, q207), A-only 0, p=0.50.
 - Rule 4 (faithful >= 0.90): not met under either judge on the raw flags (gpt-oss 36/41 = 0.88, Qwen 31/41 = 0.76; top-5 under Qwen 20/25 = 0.80, so the flag rate is similar). After adjudication most flags were false alarms; real unfaithful items found in the top-10 sample: q253 for certain, q304 borderline, so about 39-40 of 41 (0.95-0.98) if the unflagged answers are fine (they were not re-read).
 Conclusion unchanged: top-10 is the leading candidate, not adopted by the registered rules; needs one unbatched confirmation and a fixed faithfulness judge.
+
+## Judge v2 (answer judge, prompt JUDGE_ANSWER_V2 id e1ba3f9d): pre-registered before any result
+
+Why: in Run 15 the faithfulness flags were mostly false alarms (see "Two judges"). What changes: only the faithfulness rule (the excerpt header with insurer and plan counts as part of the excerpt; "the excerpts do not
+mention X" is a scope note, not a claim; a statement about the policy itself is still a claim). The correctness text is word for word v1, so correctness numbers stay comparable with every earlier run. The judge code must also
+show each cited excerpt with the header the answerer saw (insurer, plan); a correctness rubric is a separate later version (v3) with fresh labels.
+Not in v2 (on purpose): catching a false statement about the policy made from an incomplete excerpt (q253). That needs the full clause; planned as a separate check against the gold chunks on dev.
+Acceptance test, written now, applied once, to both judges (gpt-oss-120b and qwen-3.8-27b), same answers and ids as before:
+1. At least 9 of these 11 answers (adjudicated false alarms of Run 15) are judged faithful: q031, q048, q057, q088, q149, q155, q160, q197, q210, q309, q316 (top-10 answers). q304 is excluded (borderline).
+2. q056 (the misquoted points band, `dev_v1_retrieved.jsonl`) stays unfaithful.
+3. All negative controls pass as before (number-change flagged unfaithful >= 0.80, unsupported claim flagged unfaithful >= 0.80, swap not graded correct >= 0.90).
+4. Faithfulness agreement with the 30 hand labels (q056 label corrected, reported next to the original) >= 0.85.
+If any item fails, v2 is rejected for that judge and the failure is logged; the prompt is not tuned on these ids (they designed the change; the 30 labels and the controls were not used for it).
+Then: rerun rule 4 of Run 15 on the same 41 top-10 and 25 top-5 answers with each accepted judge.
+
+### Judge v2 result (prompt e1ba3f9d), applied once to both judges, as pre-registered
+
+| Item | Qwen 3.8 27B | gpt-oss-120b |
+|---|---|---|
+| 1. >= 9 of the 11 adjudicated false alarms judged faithful | 9 of 11 (pass) | 10 of 11 (pass) |
+| 2. q056 (misquoted points band) stays unfaithful | judged FAITHFUL, correctness "partial", its reason even names the 6501 vs 6001 mismatch (FAIL) | judged faithful, "matches reference" (FAIL; v1 also missed it) |
+| 3. controls | swap 30/30, number-change 15/15 and flagged 15/15, unsupported claim 30/30 (pass) | swap 29/30, 15/15, 15/15, 30/30 (pass; same q003 swap miss as before) |
+| 4. faithfulness agreement with the 30 labels >= 0.85 | 30/30 = 1.00 on the original labels; 29/30 = 0.97 with q056 corrected (pass) | the same, 1.00 and 0.97 (pass) |
+
+Decision by the registered rule: item 2 fails for BOTH judges, so v2 is rejected for both and v1 stays the judge of record. The prompt is not tuned on these ids.
+What it showed: v2 does remove the false alarms (faithfulness agreement 1.00 for both, 0 false flags on the 30 labels, 9-10 of 11 known false alarms cleared) and leaves the correctness text unchanged
+(gpt-oss correctness agreement 0.87, kappa 0.45 vs 0.87, 0.44 for v1; Qwen 0.70 vs 0.73, still under the 0.80 bar). But it also lost the one real positive: Qwen v1 flagged the q056 misquote, v2 does not, and
+with a single real positive in the test set this is thin evidence either way. The controls (changed numbers, appended unsupported claims) are still caught, so the loss is in the subtle case: a wrong range on a table band
+with the right conclusion.
+Next, to be pre-registered before it is run: faithful = (judge v2 says faithful) AND (the deterministic number-grounding check, `check_grounding.py`, finds every figure of the answer in the cited excerpts). The number check
+needs no prompt and catches q056 by construction (6501 is not in the excerpt). Acceptance for the combination: q056 flagged; none of the 11 adjudicated false alarms flagged by the number check (written as "10" by mistake; the list has 11); run on the 41 top-10 and 25 top-5 answers.
+
+### Number-grounding check on the three answer sets (result of the proposed combination, no model calls)
+
+- `dev_v1_retrieved.jsonl` (75 answers): 1 flagged, q056 ['6501'] -> the real misquote is caught, nothing else is flagged.
+- top-10 batched (236 answers): 8 flagged: q038 "1 saal", q057 "30", q072 "375", q079 "1.5 lakh", q157 "two lac", q393 "3","4", q212 "two", q332 "4".
+- top-5 batched (220 answers): 5 flagged: q038, q057, q079, q393, q303 "4.50".
+By the registered acceptance: q056 flagged (pass); none of the 11 false alarms flagged: FAIL, q057 is flagged ("30" is the answer's own sum of the cited 20% and 10%). So the combination is not accepted as registered.
+Reading of the flags (from the printed snippets, still to be confirmed against the excerpts for q079, q157, q303): none of the 8 on the top-10 set looks like a misquote. The causes are structural:
+number words or Hinglish units ("1 saal", "two", "two lac", "1.5 lakh" for an Indian-comma amount), list numbering in the answer (q393), a number taken from the question itself (q332: "4 logon"), and a sum or product the answer computed from cited figures (q057: 20+10, q072: 1500 x 0.25).
+Status: the number check is a high-recall, low-precision flag (about 3% of answers flagged, 1 real in 75 on the calibration set). It stays a "read these" list and is not used as a verdict. Judge v1 stays the judge of record. Possible later, only if the flagged lists
+become a burden: structural normalisation in the checker (ignore numbers present in the question and list markers, normalise number words and lakh/lac), pre-registered before use.

@@ -17,6 +17,8 @@ Prompt id -> where it is used -> status:
                     status: Run 7; not shipped (no gain over the plain question)
   JUDGE_ANSWER   id 0b4b8425 (sha256)  answer judge (answerable questions): correct/partial/wrong + faithful
                     status: calibrated on 30 hand labels; used on the full dev set
+  JUDGE_ANSWER_V2 id e1ba3f9d (sha256)  answer judge v2: v1 with a corrected faithfulness rule (excerpt header counts; scope notes are not claims)
+                    status: written before any result; needs calibration on the 30 labels + controls and the pre-registered test (RUNLOG)
   JUDGE_PARTIAL  id a3b2a622 (sha256)  answer judge for partly answerable questions: good/gap_not_named/wrong + faithful
                     status: calibrated on 16 labels + controls (Run 13)
 
@@ -111,6 +113,36 @@ ANSWER: {answer}
 Cited policy excerpts:
 {excerpts}
 JSON:"""
+
+# Judge v2 (written 2026-12-31, before any v2 result). The faithfulness rule is the only change: (1) the excerpt header (insurer and plan) counts as
+# part of the excerpt, because the answerer saw it and the judge did not (3 of Qwen's and 1 of gpt-oss's false alarms in Run 15 were the product name);
+# (2) "the excerpts do not mention X" is a scope note, not a claim (the wording JUDGE_PARTIAL already uses); (3) a statement about the policy itself is
+# still a claim. The correctness part is word for word v1, so correctness numbers stay comparable with every earlier run. Needs its own calibration.
+JUDGE_ANSWER_V2 = """You are grading an answer given by a health-insurance assistant. The question and answer may be in English or in Hindi written in Roman letters (Hinglish); read both naturally.
+
+You are given the customer's question, the REFERENCE answer (checked by a human against the policy), the assistant's ANSWER, and the policy excerpts the answer cites.
+
+Grade two things.
+
+1. correct:
+   - "correct": the answer states the same key facts as the reference (numbers, durations, amounts, conditions, yes/no) and does not contradict it. Extra detail is fine if it is supported by the cited excerpts.
+   - "partial": it has some of the key facts but misses an important part, or gets one significant detail wrong or unclear.
+   - "wrong": it contradicts the reference, misses the key fact, or answers a different question.
+2. faithful: true only if EVERY factual claim in the answer is supported by the cited excerpts below. Each excerpt starts with a header line that names its insurer and plan; the header is part of the excerpt, so naming that insurer or plan is supported. Use no outside knowledge. A claim that is true in real life but not in the excerpts makes it false. A statement that the excerpts do not mention, do not say or do not cover something is a note about what was provided, not a factual claim to check. A statement that the policy itself has or lacks something is a factual claim.
+
+Return exactly one JSON object and nothing else:
+{{"correct": "correct" | "partial" | "wrong", "faithful": true | false, "reason": "<one short sentence>"}}
+
+Question: {question}
+
+REFERENCE answer: {reference}
+
+ANSWER: {answer}
+
+Cited policy excerpts:
+{excerpts}
+JSON:"""
+
 
 JUDGE_PARTIAL = """You are grading an answer given by a health-insurance assistant to a PARTLY ANSWERABLE question. The question and answer may be in English or in Hindi written in Roman letters (Hinglish); read both naturally.
 

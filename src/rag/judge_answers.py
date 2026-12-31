@@ -52,14 +52,16 @@ from _env import KeyPool, call_with_pool, load_env  # noqa: E402
 from _progress import progress, write  # noqa: E402
 from make_label_sheet import cited_text, judgeable  # noqa: E402
 
-PROMPT = PR.JUDGE_ANSWER     # the text lives in src/prompts.py
+PROMPT = PR.JUDGE_ANSWER     # the text lives in src/prompts.py (v1, the calibrated reference judge)
 PROMPT_ID = hashlib.sha256(PROMPT.encode()).hexdigest()[:8]
+PROMPTS = {"v1": PR.JUDGE_ANSWER, "v2": PR.JUDGE_ANSWER_V2}     # v2: faithfulness rule corrected, excerpts shown with their header
+PROMPT_IDS = {k: hashlib.sha256(v.encode()).hexdigest()[:8] for k, v in PROMPTS.items()}
 LABELS = ("correct", "partial", "wrong")
 
 
-def build_prompt(item):
-    return PROMPT.format(question=item["question"], reference=item["reference"], answer=item["answer"],
-                         excerpts=cited_text(item["cited"]) or "(none)")
+def build_prompt(item, version="v1"):
+    return PROMPTS[version].format(question=item["question"], reference=item["reference"], answer=item["answer"],
+                                   excerpts=cited_text(item["cited"], header=(version == "v2")) or "(none)")
 
 
 def parse_judge(text):
@@ -276,11 +278,14 @@ def main(argv=None, sleep=time.sleep):
     ap.add_argument("--pause", type=float, default=1.0)
     ap.add_argument("--max-tokens", type=int, default=G.MAX_TOKENS)
     ap.add_argument("--allow-same-model", action="store_true")
+    ap.add_argument("--judge-prompt", default="v1", choices=list(PROMPTS),
+                    help="v1 = the calibrated judge (default); v2 = faithfulness rule corrected and excerpts shown with insurer/plan header (needs its own calibration)")
     ap.add_argument("--quality-out", type=Path, help="with no --labels: also write the per-question outcome here (JSON lines)")
     ap.add_argument("--controls", action="store_true",
                     help="also judge known-bad answers (swapped, number changed, unsupported claim) built from the judged items")
     a = ap.parse_args(argv)
     load_env()
+    pid = PROMPT_IDS[a.judge_prompt]
 
     ameta, _ = G.load_answers(a.answers)
     if a.provider != "echo" and not a.model:
@@ -307,7 +312,7 @@ def main(argv=None, sleep=time.sleep):
         if not human:
             raise SystemExit(f"{a.labels} has no complete labels yet (need human_correct and human_faithful on each row)")
         items = [it for it in items if it["id"] in human]
-    meta = {"provider": a.provider, "model": model, "prompt_id": PROMPT_ID, "answers_file": a.answers.name,
+    meta = {"provider": a.provider, "model": model, "prompt_id": pid, "answers_file": a.answers.name,
             "answer_model": ameta.get("model"), "answer_prompt_id": ameta.get("prompt_id"),
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     old, done = load_judged(a.out)
@@ -323,13 +328,13 @@ def main(argv=None, sleep=time.sleep):
         kinds = {c["id"]: kind for c, kind in ctl}
         items = items + [c for c, _ in ctl]
     todo = [it for it in items if it["id"] not in done]
-    print(f"judge {model}  prompt {PROMPT_ID}  answers by {ameta.get('model')}: {len(done)} done, {len(todo)} to do")
+    print(f"judge {model}  prompt {pid} ({a.judge_prompt})  answers by {ameta.get('model')}: {len(done)} done, {len(todo)} to do")
     with open(a.out, "a", encoding="utf-8") as f:
         for i, it in enumerate(progress(todo, desc="judging", total=len(todo), unit="q"), 1):
             for attempt in range(1, 4):
                 _rq.KEY_TAG["tail"] = pool.tail if env else ""
                 try:
-                    raw = call_with_pool(pool, fn, model, build_prompt(it), announce=write, wait=sleep, sleep=sleep, max_tokens=a.max_tokens)
+                    raw = call_with_pool(pool, fn, model, build_prompt(it, a.judge_prompt), announce=write, wait=sleep, sleep=sleep, max_tokens=a.max_tokens)
                 except (RuntimeError, ValueError) as e:
                     raise SystemExit(f"stopped at {i} of {len(todo)} ({it['id']}, key {pool.tail}): {e}\nrun the same command again to resume.")
                 p = parse_judge(raw)
@@ -396,7 +401,7 @@ def main(argv=None, sleep=time.sleep):
         _, recs = G.load_contexts(a.contexts)
         _, ans_all = G.load_answers(a.answers)
         rows, unj = quality_table(recs, ans_all, ok)
-        print_quality(rows, unj, f"{ameta.get('model')} / {ameta.get('context')} context, judged by {model} (prompt {PROMPT_ID})")
+        print_quality(rows, unj, f"{ameta.get('model')} / {ameta.get('context')} context, judged by {model} (prompt {pid})")
         if a.quality_out:
             a.quality_out.parent.mkdir(parents=True, exist_ok=True)
             a.quality_out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
