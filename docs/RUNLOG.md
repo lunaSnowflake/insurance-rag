@@ -1418,3 +1418,50 @@ answers can be continued with `generate_answers.py` without `--batch-size`), and
 Finding for judge trust: the faithfulness judge sees only the cited excerpts without chunk metadata. 5 of 5 flags on top-10 answers were false alarms of three kinds: absence statements ("the excerpts
 do not mention X"), facts that come from chunk metadata (insurer and product name), and misread Hinglish gap notes. The correctness judge had the same kind of noise on q131. The faithfulness
 figures of all earlier runs may therefore be slightly low. Not changed now: a judge change needs a new calibration (30 labels and the controls) and a new id; planned under "Judge trust".
+
+## Judge trust: second judge, Qwen 3.8 27B (Cerebras), calibration (same prompt 0b4b8425, same 30 hand labels, same controls)
+
+Why: one judge from one vendor is one point of view; the faithfulness judge also gave 5 false alarms in Run 15. A second judge from another vendor (Alibaba Qwen via Cerebras;
+gpt-oss is OpenAI, the answerer is Google) tests how much the results depend on the judge. Pre-registered: it is accepted only under the same rule as the first judge (correctness agreement >= 0.80,
+faithfulness agreement >= 0.85, judge not more lenient than the labels by more than 3 net, all negative controls pass). Prompt not changed, so a difference comes from the judge.
+
+Result (answers `dev_v1_retrieved.jsonl`, labels `dev_v1_to_label.csv`):
+- Controls: all pass (swap 29/30 = 0.97; number-change 15/15 and flagged unfaithful 15/15; unsupported claim flagged 30/30). The one swap miss (q003, a ctl-swap) graded a 30-day free-look answer correct.
+- Faithfulness: agreement 28/30 = 0.93 (range 0.79-0.98), kappa 0.47 -> passes (>= 0.85). Disagreements q056, q105 (the judge says unfaithful, the label says faithful).
+- Correctness: agreement 22/30 = 0.73 (range 0.56-0.86), kappa 0.19 -> FAILS (>= 0.80). All 8 disagreements go one way: the judge is STRICTER (lenient minus strict = -8; the limit is on being too lenient, so that part
+  passes). Every one is "label correct -> judge partial" (7) or "partial -> wrong" (1), and the judge's reasons are omissions: a missing second threshold (q007), a missing life-support condition (q064),
+  a missing exception (q092, q096). The first judge scored 0.87 / kappa 0.44 on the same labels, so Qwen is stricter about completeness than the labels and than gpt-oss.
+- Verdict: NOT accepted as a drop-in judge. The prompt is not tuned on these labels (they would then need replacing); no new prompt version was made.
+
+How it will be used instead (declared now, exploratory, never headline): as a sensitivity check. Where a comparison matters (for example top-10 vs top-5), rerun it under Qwen and report both
+judges side by side; a conclusion is trusted only if it holds under both. For faithfulness, Qwen passes calibration, so its flags may be used as a cross-check for gpt-oss's flags. Still to do:
+read q056 and q105 (if the judge is right, the label was wrong; labels are not changed to make a judge pass, the mistake is only noted); inter-judge agreement and kappa on answers both have judged.
+
+Read by hand afterwards (owner's reads of the two faithfulness disagreements, `dev_v1_retrieved.jsonl`):
+- q105: the answer's Niva statement (30-day survival) is verbatim in the cited clause 4.44; the ICICI sentence is an absence statement ("the excerpts do not mention a survival period"), not a claim about the cited text.
+  Faithfulness: the Qwen flag is a false alarm (the same kind as gpt-oss's in Run 15). Correctness: the answer leaves out the shared 90-day wait and once-in-lifetime rule and never says ICICI has no survival period, so Qwen's "partial" is
+  defensible; the hand label "correct" was lenient on completeness.
+- q056: the answer says the points band is "6501-7500" while the cited table says "6001-7500" (the 10% figure itself is right). So the answer is NOT faithful to its excerpt: the Qwen flag is correct and the hand label (faithful) was wrong.
+  Qwen caught a real misquote. Handling: the registered calibration numbers above stay as computed on the original labels; the corrected reading (q056 unfaithful) is reported next to them, not instead. With it Qwen's faithfulness agreement is
+  29/30 = 0.97; for gpt-oss it can only go down or stay (it drops by one if it graded q056 faithful: check `dev_v1_retrieved_calib.jsonl`).
+Tool: `compare_judges.py` (agreement table, kappa, which judge is stricter with a sign test, disagreement list and a reading CSV) - used for the inter-judge comparison.
+
+### Two judges on the Run 15 flip sample (41 answers of the top-10 batched run; gpt-oss-120b vs qwen-3.8-27b, same prompt 0b4b8425)
+
+Agreement (`compare_judges.py`): correctness exact 0.73, kappa 0.49; correct vs not-correct 0.88, kappa 0.74 (the partial/wrong boundary is the noisy part); gpt-oss stricter on 5, Qwen on 6 (sign test p=1.0).
+Faithfulness: gpt-oss flags 5, Qwen 10, only 3 shared; agreement 0.78, kappa 0.28.
+
+The owner adjudicated all 17 answers on which the judges differ (they saw both judges' reasons, so this is not a blind read). Who was right:
+- Correctness: Qwen 9, gpt-oss 2, both acceptable 6. gpt-oss rated omissions as contradictions (q251, q388) or credited answers that missed a key point (q304, q348); Qwen was too strict on q124 and q155.
+- Faithfulness: gpt-oss 7, Qwen 3, both acceptable 6, both missed 1.
+  Qwen's false alarms (7): the insurer/product name from chunk metadata (q088, q160, q197), over-pedantic readings (q210, q309), a true scope note about missing text (q155), a literal quote (q031).
+  gpt-oss's false alarms (3): a Hinglish scope note misread (q149), a phrase verbatim in the chunk (q316), metadata (q304; Qwen's separate point on q304, a slight inference beyond a table cell, was borderline-right).
+  Both missed (q253): the answer says Niva's specified-disease list "does not list ENT disorders"; the list does include middle ear and tonsils/sinuses in a chunk that was not shown. A claim about the policy made from an incomplete excerpt is a real unfaithful statement that neither judge can see.
+- gpt-oss also passed the q056 misquote that Qwen caught (calibration section above).
+Findings: (1) faithfulness judging needs the chunk header the answerer saw, and a rule that separates "the excerpts shown do not mention X" (a scope note, fine) from "the policy does not list X" (a claim about the policy; unverifiable from partial excerpts, so it must be checked against the full clause, e.g. the gold chunks on dev); (2) the hand label standard for "correct" has been looser than the standard used when adjudicating (omitting a reference fact that changes the answer to the question = partial); a short written rubric is needed before any new calibration.
+
+Run 15 rules re-checked under Qwen (same 41 ids; top-5 answers judged by Qwen on the 25 baseline, `compare_judged.py`):
+- Rule 1 (new answers correct or partial >= half): Qwen 14 of 16 (4 correct, 10 partial, 2 wrong); gpt-oss 13 of 16. Pass under both.
+- Rule 2 (<= 3 regressions to wrong on the baseline): Qwen 0 (all 25 stay or improve: 3 partial -> correct); gpt-oss 2. Pass under both. Paired Qwen: correct B-only 7, A-only 0, p=0.016; wrong B-only 2 (q130, q207), A-only 0, p=0.50.
+- Rule 4 (faithful >= 0.90): not met under either judge on the raw flags (gpt-oss 36/41 = 0.88, Qwen 31/41 = 0.76; top-5 under Qwen 20/25 = 0.80, so the flag rate is similar). After adjudication most flags were false alarms; real unfaithful items found in the top-10 sample: q253 for certain, q304 borderline, so about 39-40 of 41 (0.95-0.98) if the unflagged answers are fine (they were not re-read).
+Conclusion unchanged: top-10 is the leading candidate, not adopted by the registered rules; needs one unbatched confirmation and a fixed faithfulness judge.

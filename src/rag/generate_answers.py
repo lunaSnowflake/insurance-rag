@@ -160,6 +160,10 @@ def call_groq(model, key, prompt, max_tokens=MAX_TOKENS, **kw):
     return _openai_compatible("https://api.groq.com/openai/v1/chat/completions", model, key, prompt, max_tokens, **kw)
 
 
+def call_cerebras(model, key, prompt, max_tokens=MAX_TOKENS, **kw):
+    return _openai_compatible("https://api.cerebras.ai/v1/chat/completions", model, key, prompt, max_tokens, **kw)
+
+
 def call_echo(model, key, prompt, max_tokens=None, **kw):
     """Offline stand-in for plumbing tests: cites excerpt [1] if there is one, else abstains. Measures nothing about LLMs."""
     if "(no excerpts were found)" in prompt:
@@ -168,7 +172,7 @@ def call_echo(model, key, prompt, max_tokens=None, **kw):
 
 
 PROVIDERS = {"gemini": (call_gemini, "GEMINI_API_KEY"), "anthropic": (call_anthropic, "ANTHROPIC_API_KEY"),
-             "openrouter": (call_openrouter, "OPENROUTER_API_KEY"), "groq": (call_groq, "GROQ_API_KEY"), "echo": (call_echo, None)}
+             "openrouter": (call_openrouter, "OPENROUTER_API_KEY"), "groq": (call_groq, "GROQ_API_KEY"), "cerebras": (call_cerebras, "CEREBRAS_API_KEY"), "echo": (call_echo, None)}
 
 
 # ---------------------------------------------------------------- data
