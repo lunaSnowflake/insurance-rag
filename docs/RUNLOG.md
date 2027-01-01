@@ -1507,3 +1507,40 @@ Reading of the flags (from the printed snippets, still to be confirmed against t
 number words or Hinglish units ("1 saal", "two", "two lac", "1.5 lakh" for an Indian-comma amount), list numbering in the answer (q393), a number taken from the question itself (q332: "4 logon"), and a sum or product the answer computed from cited figures (q057: 20+10, q072: 1500 x 0.25).
 Status: the number check is a high-recall, low-precision flag (about 3% of answers flagged, 1 real in 75 on the calibration set). It stays a "read these" list and is not used as a verdict. Judge v1 stays the judge of record. Possible later, only if the flagged lists
 become a burden: structural normalisation in the checker (ignore numbers present in the question and list markers, normalise number words and lakh/lac), pre-registered before use.
+
+## Risk-coverage analysis (pre-registered before it was run; `risk_coverage.py`, no model calls)
+
+Question: if the system answers only when it looks confident, does accuracy rise enough to justify the lost coverage? Data: dev, one-per-call helium answers (`dev_v6_retrieved_ghelium.jsonl`), judged by the v1 judge
+(`dev_retrieved_ghelium.jsonl`), reranker scores from the trace (`dev_v6_trace.jsonl`). Questions: the 251 answerable (abstaining is a miss) and the 54 traps (answering is an error); partly answerable questions are left out.
+Signals, all known at answer time: reranker top-1 score, mean of the top 3, gap between the top 2, and the number of excerpts cited. Fixed keep shares 100, 90, ... 40 percent of the answered questions; nothing is tuned.
+A signal is called useful only if BOTH hold: (1) AUROC for correct vs not-correct among answered answerable questions has a 95% lower bound above 0.55; (2) keeping 80% of the answers raises strict accuracy by at least 5 points over 100%
+without more traps answered. If no signal passes, the finding is "no cheap confidence gate exists with the signals we have"; the model's own abstain stays the only gate, and the number check stays a read-list.
+Even a signal that passes is a hypothesis: a threshold would be chosen on dev and confirmed once on the test split.
+
+### Risk-coverage result (dev, 204 answered of 251 answerable; 54 traps)
+
+Baseline (model's own abstain): coverage 0.81, strict accuracy of answers given 0.67, correct-or-partial 0.88, wrong 25, traps answered 8 of 54.
+Rule 1 (AUROC lower bound > 0.55): rerank_top1 0.66 (0.58-0.73) pass; rerank_gap 0.64 (0.56-0.72) pass; rerank_top3 0.61 (0.53-0.69) fail; n_cited 0.35 (0.28-0.43) fail (points the wrong way: more citations, less often correct).
+Rule 2 (keep 80%: strict accuracy up >= 5 points): rerank_top1 0.67 -> 0.70 (+3), rerank_gap 0.70 (+3): FAIL. correct-or-partial moves 0.88 -> 0.89 only.
+Result: no signal passes both rules. Finding: no cheap confidence gate exists with these signals; the model's own abstain stays the only gate.
+Observations (not decisions): the reranker score is a weak but real signal (about 0.65 AUROC). A deep cut buys accuracy at a large coverage price (top-1 at 50%: strict 0.79, coverage 0.42). Trap answers fall with the gate (8 -> 4 at 80%, 1 at 60%), so the score is a better trap filter than an accuracy filter.
+Hypothesis for later, not tested on this data: fewer citations pointing to correct answers (AUROC about 0.65 reversed) was found after seeing the result, so it needs a fresh pre-registration before use. Combining signals was not registered and is not done.
+Consequence for the cost autopilot: a reranker-score pre-router cannot be trusted to send questions to a cheaper model on accuracy grounds; it may still be tested as a trap filter.
+
+## Failure attribution: retrieval or model? (dev, helium one-per-call top-5, judge v1; `failure_attribution.py`, no model calls)
+
+Gold evidence in the top 5 (what the model saw) against the outcome, 251 answerable questions:
+| gold in top 5 | n | abstain | correct | partial | wrong |
+| all | 122 | 1 | 109 | 7 | 5 |
+| some | 92 | 14 | 27 | 32 | 19 |
+| none | 37 | 32 | 1 | 3 | 1 |
+Abstained or wrong: 72, of which 6 with all gold in context (model side) and 66 with part or none of it (retrieval side). With all gold present the model is correct 0.89 of the time; with none present it abstains 0.86 of the time, which is the right behaviour.
+Where the 285 gold chunks missing from the top 5 are: rank 6-10 after rerank 57 (20%); rank 11-20 in the pool 23 (8%); outside the pool but in fused top 50 66 (23%); beyond fused 50, found deeper by one retriever 125 (44%); not found at depth 200 14 (5%).
+All gold chunks inside the first k after rerank: k=5 0.49, k=7 0.53, k=10 0.57, k=20 0.59 (the pool is 20, so 0.59 is its ceiling). Ceiling for any pool built from the top N of BM25 or dense: N=20 0.65, N=50 0.75, N=100 0.87, N=200 0.96.
+Reading: the bottleneck is retrieval recall for questions that need several clauses, not the model or the prompt. More context alone (top-10) is capped at 0.57; the far chunks sit beyond the current pool and fused depth. Caveat: "all gold" is strict; 27 of the 92 partly covered questions were still answered correctly.
+
+### Retrieval sensitivity: pre-registration (before any result)
+Questions: dev only, 251 answerable. Grid fixed in advance (no search beyond it): pool in {20 (current), 50}; fused depth in {50 (current), 100, 200} once the code exposes it. RRF k0 stays 60 in this round. Reranker: bge-reranker-v2-m3 unchanged.
+Measures (from the trace): full@5, full@10 (all gold chunks within the first k after rerank), any@5 (at least one gold chunk in the top 5 = all + some), reranker seconds per question.
+A configuration becomes a CANDIDATE only if (1) full@10 is at least 5 points above the current 0.57, AND (2) any@5 falls by no more than 1 point, AND (3) reranking time per question is under 3x the current one. Nothing is adopted from the trace alone: a candidate then needs one batched answer run on dev (top-5 and top-10) judged under the Run 15 style rules: no more than 3 baseline regressions, trap abstain of at least 0.80, faithfulness not lower than the current run. The test split is not touched.
+Risk written down in advance: a bigger pool gives the reranker more near-duplicate and off-topic clauses, so trap questions may start to be answered; the trap rule above is the guard.

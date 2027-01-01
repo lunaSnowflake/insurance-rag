@@ -1,0 +1,6 @@
+run A pool 50 depth 50 seconds_this_session 4302
+run B pool 50 depth 100 seconds_this_session 4667
+run A pool 50 depth 50 seconds_this_session 0
+run B pool 50 depth 100 seconds_this_session 0
+run C pool 100 depth 100 seconds_this_session 1997
+run D pool 100 depth 200 seconds_this_session 6633

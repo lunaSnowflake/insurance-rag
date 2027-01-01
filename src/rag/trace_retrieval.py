@@ -51,6 +51,34 @@ def trace_one(question, gold, bm, de, hybrid, ce, pool=20, top=5, field="etext")
             "top5": [u["id"] for u in ranked[:top]], "q_tokens": len(R.TOK.findall(question))}
 
 
+def resume_state(path, want):
+    """(ids already traced, kept lines) from an existing trace, or (set(), None) when there is no file. A half-written last line is dropped
+    (the file is rewritten without it). Refuses a file whose settings differ from `want`, so two configurations are never mixed."""
+    path = Path(path)
+    if not path.exists() or path.stat().st_size == 0:
+        return set(), None
+    good, meta, ids = [], None, set()
+    for line in open(path, encoding="utf-8"):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            break
+        if "_meta" in d:
+            meta = d["_meta"]
+        elif "id" in d:
+            ids.add(d["id"])
+        good.append(line if line.endswith("\n") else line + "\n")
+    if meta is None:
+        raise SystemExit(f"{path} has no _meta line; cannot resume (delete it to start again)")
+    diff = {k: (meta.get(k), v) for k, v in want.items() if meta.get(k) != v}
+    if diff:
+        raise SystemExit(f"{path} was made with different settings {diff}; cannot resume (delete it or change --out)")
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text("".join(good), encoding="utf-8")
+    tmp.replace(path)
+    return ids, good
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--chunks", nargs="+", required=True, type=Path)
@@ -58,6 +86,7 @@ def main(argv=None):
     ap.add_argument("--split", default="dev", choices=["dev", "test"])
     ap.add_argument("--allow-test", action="store_true")
     ap.add_argument("--pool", type=int, default=20)
+    ap.add_argument("--depth", type=int, default=50, help="depth of each retriever's list that RRF fuses (default 50, the frozen pipeline); --pool cannot exceed it")
     ap.add_argument("--top", type=int, default=5)
     ap.add_argument("--embedder", default="bge-m3", choices=["bge-m3", "hash"])
     ap.add_argument("--reranker", default="bge-reranker-v2-m3", choices=["bge-reranker-v2-m3", "hash"])
@@ -65,8 +94,11 @@ def main(argv=None):
     ap.add_argument("--rerank-device", default=None, choices=["cpu", "mps", "cuda"])
     ap.add_argument("--rerank-max-len", type=int, default=512)
     ap.add_argument("--rerank-batch", type=int, default=4)
+    ap.add_argument("--resume", action="store_true", help="if --out exists, keep the questions already traced and do only the rest (refused if its settings differ)")
     ap.add_argument("--out", required=True, type=Path)
     a = ap.parse_args(argv)
+    if a.pool > a.depth:
+        raise SystemExit(f"--pool {a.pool} is larger than --depth {a.depth}: the fused list is only {a.depth} long")
     if a.split == "test" and not a.allow_test:
         raise SystemExit("refusing --split test without --allow-test (the test split is for the final run only)")
     rows = R.load_chunks(a.chunks)
@@ -79,20 +111,31 @@ def main(argv=None):
     units = R.clause_units(rows)
     emb = R.HashEmbedder() if a.embedder == "hash" else R.Embedder(device=a.embed_device)
     ce = (R.HashCrossEncoder() if a.reranker == "hash" else R.CrossEncoder(a.rerank_device, a.rerank_max_len, a.rerank_batch))
+    want = {"split": a.split, "pool": a.pool, "depth": a.depth, "deep": DEEP, "embedder": emb.name, "reranker": ce.name,
+            "retrieval_version": R.VERSION, "n_questions": len(qs)}
+    done, kept = resume_state(a.out, want) if a.resume else (set(), None)
+    todo = [q for q in qs if q["id"] not in done]
+    if a.resume and kept is not None:
+        print(f"resume: {len(done)} of {len(qs)} questions already in {a.out}; {len(todo)} to do")
+        if not todo:
+            print("nothing to do: the trace is complete")
+            return
     bm, de = R.BM25Retriever(units), R.DenseRetriever(units, emb, "etext")
-    hy = R.HybridRetriever(units, [bm, de])
-    emb.precompute([q["question"] for q in qs])
+    hy = R.HybridRetriever(units, [bm, de], depth=a.depth)
+    emb.precompute([q["question"] for q in todo])
     if a.embedder == "bge-m3":
         emb.unload()
     ce.warm()
     a.out.parent.mkdir(parents=True, exist_ok=True)
-    with open(a.out, "w", encoding="utf-8") as f:
-        f.write(json.dumps({"_meta": {"split": a.split, "pool": a.pool, "depth": hy.depth, "deep": DEEP, "embedder": emb.name,
-                                      "reranker": ce.name, "retrieval_version": R.VERSION, "n_questions": len(qs)}}) + "\n")
-        for q in progress(qs, desc="tracing", unit="q"):
+    resuming = kept is not None and bool(done)
+    with open(a.out, "a" if resuming else "w", encoding="utf-8") as f:
+        if not resuming:
+            f.write(json.dumps({"_meta": want}) + "\n")
+        for q in progress(todo, desc="tracing", unit="q"):
             rec = trace_one(q["question"], q["gold_chunks"], bm, de, hy, ce, a.pool, a.top)
             f.write(json.dumps({"id": q["id"], "type": q["type"], "language": q["language"], **rec}, ensure_ascii=False) + "\n")
-    print(f"wrote {len(qs)} questions to {a.out}")
+            f.flush()
+    print(f"wrote {len(todo)} questions to {a.out} ({len(done)} were already there; {len(qs)} in total)")
 
 
 if __name__ == "__main__":
