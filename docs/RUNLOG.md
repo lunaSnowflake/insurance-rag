@@ -1544,3 +1544,26 @@ Questions: dev only, 251 answerable. Grid fixed in advance (no search beyond it)
 Measures (from the trace): full@5, full@10 (all gold chunks within the first k after rerank), any@5 (at least one gold chunk in the top 5 = all + some), reranker seconds per question.
 A configuration becomes a CANDIDATE only if (1) full@10 is at least 5 points above the current 0.57, AND (2) any@5 falls by no more than 1 point, AND (3) reranking time per question is under 3x the current one. Nothing is adopted from the trace alone: a candidate then needs one batched answer run on dev (top-5 and top-10) judged under the Run 15 style rules: no more than 3 baseline regressions, trap abstain of at least 0.80, faithfulness not lower than the current run. The test split is not touched.
 Risk written down in advance: a bigger pool gives the reranker more near-duplicate and off-topic clauses, so trap questions may start to be answered; the trap rule above is the guard.
+
+
+Amendment to the retrieval-sensitivity pre-registration (made before any result of the grid was seen; the pool=50, depth=50 trace had been run but not reported): the grid is extended to four runs, because the ceiling table shows that chunks at rank 51-200 of one retriever can only reach the reranker through a pool of about 100: A pool 50 / depth 50; B pool 50 / depth 100; C pool 100 / depth 100; D pool 100 / depth 200. RRF k0 stays 60. The "under 3x reranking time" rule is dropped for this screening round (a pool of 100 costs about 5x the current pool by construction); time is reported, and decides only whether a candidate is affordable in the end-to-end run. The other two candidate rules and the end-to-end guard (baseline regressions, trap abstain >= 0.80, faithfulness) are unchanged.
+
+### Retrieval sensitivity: result (dev, 251 answerable; traces only, no answers generated)
+Baseline (pool 20, depth 50): full@5 0.49, full@10 0.57, any@5 0.853 (214 of 251).
+| run | pool | depth | full@5 | full@10 | full@20 | full@50 | any@5 | seconds (this session) |
+| A | 50 | 50 | 0.50 | 0.61 | 0.66 | 0.69 | 0.853 | 4302 |
+| B | 50 | 100 | 0.49 | 0.61 | 0.66 | 0.70 | 0.857 | 4667 |
+| C | 100 | 100 | 0.50 | 0.60 | 0.67 | 0.75 | 0.845 | 1997 |
+| D | 100 | 200 | 0.50 | 0.61 | 0.67 | 0.75 | 0.837 | 6633 |
+Registered rule: a run is a candidate only if full@10 is at least 5 points above 0.57 and any@5 falls by no more than 1 point. Result: full@10 gains are +4, +4, +3, +4: NO RUN IS A CANDIDATE. D also fails the any@5 rule (-1.6 points; the "none" group grows from 37 to 41 questions).
+Times are not comparable between runs (C was faster than A with a pool twice as large; the laptop was not dedicated and A and B included a resume); they were a reporting item only.
+Reading: the candidate pool is not the limit. Widening it lifts full@50 from 0.59 to 0.75 but full@10 only from 0.57 to 0.61, and full@5 not at all. The missing clauses are now inside the pool but the cross-encoder ranks them 11-50, because it scores each clause against the QUESTION and a definition, exclusion or table clause that completes the answer is not similar to it. Larger context is therefore the only cheap lever left: full@20 is 0.66-0.67 with a larger pool against 0.59 now.
+Nothing is adopted; the frozen configuration (pool 20, depth 50, top 5) stays.
+
+## Reranker comparison: pre-registration (before any result)
+Why: after the retrieval sensitivity runs, the gap between "all gold within the first 50" (0.75 with pool 100) and "all gold within the first 10" (0.60) is about 15 points; it is the headroom of the reranking step. The current reranker (bge-reranker-v2-m3, 568M parameters, 512-token limit per pair) scores each clause against the question only.
+Design: the SAME saved candidate pool (the 100 ids of `dev_v6_trace_p100_d100.jsonl`) for the 251 dev answerable questions is re-scored by Voyage rerank-2.5 and rerank-2.5-lite (API, multilingual, 32K context, instruction-following; public data only: the questions and the policy clauses are public). Same text field as the baseline (`embed_text`). Only the order inside the pool changes, so any difference is the reranker and not retrieval.
+Baseline on that pool (current reranker): full@5 0.50, full@10 0.60, any@5 0.845 (212 of 251).
+A reranker is a CANDIDATE only if (1) full@10 is at least 5 points above 0.60 (so 0.65 or more) AND (2) any@5 is not more than 1 point below 0.845 AND (3) it gains at least twice as many questions on full@10 as it loses (paired count). The cheaper tier (lite) is compared the same way.
+Known confounds, written down now: the baseline truncates each pair at 512 tokens and Voyage does not (a long clause is judged in full), and the API model is a black box that can change without notice. If a Voyage model qualifies, it is a candidate only for a later end-to-end answer run; it is not adopted from this retrieval table, and the pipeline would then depend on a paid external service (pricing and availability to be weighed against an open model on a rented GPU).
+Cost note: tokens are recorded per question; estimated cost is printed before any call (--dry-run). One key, no rotation (VOYAGE_API_KEY in .env; only the last 5 characters are ever printed).
