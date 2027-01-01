@@ -32,6 +32,23 @@ all sources are public (`data/raw/sources.csv`).
              generation checks; LLM judge (different vendor from the answer model), calibrated on hand labels
 ```
 
+### Current best configuration and where it stands (dev split, 339 questions; the test split is untouched)
+
+| Part | Setting |
+|---|---|
+| Chunks | clause-aware, embedded with the breadcrumb (`embed_text`), BGE-M3 |
+| Retrieval | BM25 + dense fused with RRF (k0 = 60, depth 50), top 20 re-sorted by bge-reranker-v2-m3, **top 5 shown** (no insurer scope, no query rewrite) |
+| Answer model | `gemini-helium`, prompt v1, one question per call, JSON `{abstain, answer, citations}` |
+| Checks and judge | citation and number-grounding checks in code; judge gpt-oss-120b (prompt v1), calibrated on hand labels |
+
+| Question group | n | Answered | Abstained | Of the answers given | Retrieval in the top 5 |
+|---|---|---|---|---|---|
+| Answerable | 251 | 204 (0.81) | 47 (0.19) | correct 137 (0.67), partial 42 (0.21), wrong 25 (0.12); faithful 0.93 | any gold clause 0.85; all gold clauses 0.49 |
+| Not in the policy (trap) | 54 | 8 (0.15), wrong | 46 (0.85), right | - | - |
+| Partly answerable | 34 | 11 | 23 (0.68) | judged good 0.26 (partial-aware judge) | - |
+
+Reading the answerable row against all 251: correct 0.55, correct or partial 0.71. The answer quality depends on what the model is shown: with all gold clauses in the top 5 it is correct 0.89 of the time (109 of 122), with only some 0.29 (27 of 92), and with none it abstains 0.86 (32 of 37). Exploratory, not adopted: top 10 shown (batched) cut answerable abstains from 44 to 28 and gold-in-context rose 0.85 to 0.89, but trap abstain fell to 0.815 and the faithfulness rule was not met (Run 15).
+
 ## Results at a glance (dev split; details and caveats in the run log)
 
 | # | Question | Result |
@@ -227,6 +244,16 @@ RAGAS-style scores, and a single overall accuracy.
 ceiling (more chances the gold chunk is inside) but cost roughly proportionally more latency and GPU memory. The
 harness prints the pool ceiling so the trade-off is measured, not guessed.
 
+## API keys: one key per run, no rotation
+
+An earlier version switched to a second or third Gemini key when the first hit a rate limit (HTTP 429). That was removed: rotating keys
+across projects to get past a quota for one application is quota circumvention under Google's API terms and can get projects flagged or
+suspended. Now a run uses exactly one key (`GEMINI_API_KEY`, or the variable named with `--key-env`), prints its last 5 characters
+(`using GEMINI_API_KEY …CL1cA`), saves that tail in each answer line, and on a 429 waits 60 s and retries the SAME key, up to 4 tries; then it
+stops with a resume message (answers so far are saved, the same command continues). Keys are never written to files or printed in full.
+Ways to get more throughput that are within the terms: pace requests under the per-minute limit (`--pause`), spread a run over several days,
+use another provider with its own account and quota (Groq for the judge), or enable billing on one project for higher limits.
+
 ## Techniques considered: what we use, what we skip, and why
 
 "Measured" means one of our own ablation rows (Run numbers refer to [docs/RUNLOG.md](docs/RUNLOG.md)); "reasoning" means it has not been tested here, so treat it as a plan, not a finding.
@@ -416,9 +443,9 @@ Chronological. Details and caveats for every row are in [docs/RUNLOG.md](docs/RU
 | 16 | Context expansion (bring split-clause parts and sibling clauses with each hit) | 28% of chunks are split-clause parts | Measured before building: full coverage 0.46 to 0.48 (split parts) and 0.49 (siblings) for about 625-739 extra words per question. Not built | Done, not built |
 | 17 | More chunks in the context: top 10 instead of top 5 (Run 15, pre-registered) | Most questions need 2+ gold chunks and five slots cannot hold them | Batched top 10 vs batched top 5: 16 false abstains became answers, none lost, 13 of 16 judged correct or partial; traps 0.85 -> 0.81, all 4 new trap answers read as fine; faithful 0.878 on the registered check (misses 0.90), but all 5 flags were judge errors on hand-read | Done: not adopted by the registered rules; top 5 stays default; top 10 is the leading candidate (needs one unbatched confirmation) |
 | 18 | Batching several questions per call to fit a free-tier request limit (Run 16, pre-registered experiment) | 20 requests a day on the free helium key cannot finish a 339-question run | Batch size 10: 324/339 decisions same as one per call (95.6%), traps 0.85 both, 60-sample correct 26 vs 24, 0 invalid replies or bad citations; all 5 pre-registered rules pass | Done: accepted for exploratory dev runs only |
-| 19 | Retrieval sensitivity and per-insurer retrieval: RRF k0 and pool size rows; search each insurer for comparison questions that name none | Check that the untuned defaults are not hiding a gain | - | Planned |
+| 19 | Retrieval sensitivity and per-insurer retrieval: RRF k0 and pool size rows; search each insurer for comparison questions that name none | Check that the untuned defaults are not hiding a gain | - | Partly done (dev): pool/depth sweep +3-4 points on full@10 (needed +5); Cohere rerank-v3.5 on the same pool full@10 0.602 to 0.610, gained 14 lost 12 (not a candidate). Nothing adopted. k0 and per-insurer scope still open |
 | 20 | Judge trust: label flash-lite partial answers, a 'names the gap' class for traps, a second judge from another vendor with inter-judge kappa | One judge is a single point of failure and graded the same fact two ways | Second judge Qwen 3.8 27B (Cerebras), same prompt and labels: controls pass, faithfulness 0.93 passes, correctness agreement 0.73 fails (kappa 0.19; always stricter about omissions), so not accepted as a drop-in; used as a sensitivity check. Still to do: inter-judge kappa, read q056/q105, flash-lite partial labels, 'names the gap' class. Inter-judge on 41 top-10 answers: correct-vs-not agreement 0.88 (kappa 0.74), 3-way 0.73; faithfulness kappa 0.28 (7 of Qwen's and 3 of gpt-oss's flags were false alarms; one real error neither saw). Run 15 conclusions hold under both judges | In progress |
-| 21 | Risk-coverage analysis (no new API calls): accuracy against coverage if the system answers only when signals say it is safe (grounding flag, reranker score, citations, abstain) | This decides whether an 'answer or hand to a human' mode is good enough for production | - | Pre-registered; run next |
+| 21 | Risk-coverage analysis (no new API calls): accuracy against coverage if the system answers only when signals say it is safe (grounding flag, reranker score, citations, abstain) | This decides whether an 'answer or hand to a human' mode is good enough for production | - | Done: no signal passes the registered rules; no cheap confidence gate (reranker AUROC about 0.65, +3 points at 80% keep, needs +5) |
 | 22 | Cost autopilot: pre-router (non-LLM rules or small classifier) and cascade (cheap model, escalate on abstain / flags / disagreement), judged on accuracy against cost | Use the strong model only where it is needed | Data so far: flash-lite correct 0.40 vs helium 0.70 on 60 questions, equal wrong counts; v1's abstain marks the hard questions | Planned |
 | 23 | Robustness suite (40-60 cases): pressure, sycophancy, false premises, prompt injection, PII, noisy and misspelled variants | What a real deployment meets; reported separately from the headline | - | Planned |
 | 24 | Test split, once, with the frozen configuration (128 questions) | The only unbiased final number | - | Planned |
